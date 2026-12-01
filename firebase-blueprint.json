@@ -1,0 +1,334 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Marketplace clothing, sportswear, leatherwear, or custom team kit product",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "image": { "type": "string", "maxLength": 1000 },
+        "images": { "type": "array", "description": "Up to 40 Cloudinary or local image URLs" },
+        "category": { "type": "string", "maxLength": 64 },
+        "subcategory": { "type": "string", "maxLength": 64 },
+        "price": { "type": "number" },
+        "salePrice": { "type": "number" },
+        "sizes": { "type": "array" },
+        "colors": { "type": "array" },
+        "material": { "type": "string", "maxLength": 240 },
+        "specifications": { "type": "string", "maxLength": 2000 },
+        "stock": { "type": "number" },
+        "sku": { "type": "string", "maxLength": 64 },
+        "sellerId": { "type": "string", "maxLength": 128 },
+        "sellerOwnerUid": { "type": "string", "maxLength": 128 },
+        "sellerName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "draft", "archived"] },
+        "featured": { "type": "boolean" },
+        "isTrending": { "type": "boolean" },
+        "isNewArrival": { "type": "boolean" },
+        "isBestSeller": { "type": "boolean" },
+        "isGoldSeller": { "type": "boolean" },
+        "views": { "type": "number" },
+        "rating": { "type": "number" },
+        "ratingCount": { "type": "number" },
+        "seoTitle": { "type": "string", "maxLength": 160 },
+        "seoDescription": { "type": "string", "maxLength": 320 },
+        "tags": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "price", "image", "sellerId", "status", "stock", "createdAt"]
+    },
+    "Seller": {
+      "title": "Seller",
+      "description": "Public seller store profile without PII",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "shopName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "showName": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-z0-9\\-]+$" },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "businessType": { "type": "string", "maxLength": 64 },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "active", "suspended", "rejected"] },
+        "tier": { "type": "string", "enum": ["standard", "seller", "gold"] },
+        "isGoldSeller": { "type": "boolean" },
+        "rank": { "type": "number" },
+        "customCommissionRate": { "type": "number" },
+        "totalSales": { "type": "number" },
+        "totalRevenue": { "type": "number" },
+        "allowCustomerEmailView": { "type": "boolean" },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "shopName", "showName", "status", "tier", "isGoldSeller", "createdAt"]
+    },
+    "SellerPrivate": {
+      "title": "SellerPrivate",
+      "description": "Private seller contact and payout credentials",
+      "type": "object",
+      "properties": {
+        "sellerId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "whatsapp": { "type": "string", "maxLength": 40 },
+        "contactNumber": { "type": "string", "maxLength": 40 },
+        "paymentDetails": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sellerId", "ownerUid", "email"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Private customer order with delivery details and payment status",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "customerUid": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerEmail": { "type": "string", "maxLength": 160 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 300 },
+        "postalCode": { "type": "string", "maxLength": 32 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "shippingCost": { "type": "number" },
+        "total": { "type": "number" },
+        "currencyCode": { "type": "string", "maxLength": 10 },
+        "orderStatus": { "type": "string", "enum": ["Order Received", "Under Review", "Confirmed", "Awaiting Payment", "Paid", "Processing", "Shipped", "Delivered", "Cancelled"] },
+        "paymentStatus": { "type": "string", "enum": ["Awaiting Review", "Awaiting Payment", "Payment Submitted", "Paid", "Payment Failed", "Refunded"] },
+        "paymentInstructions": { "type": "string", "maxLength": 1000 },
+        "paymentLink": { "type": "string", "maxLength": 500 },
+        "internalNotes": { "type": "string", "maxLength": 1000 },
+        "emailNotificationStatus": { "type": "string", "maxLength": 200 },
+        "whatsappNotificationStatus": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderNumber", "customerName", "customerEmail", "items", "total", "orderStatus", "paymentStatus", "createdAt"]
+    },
+    "OrderTracking": {
+      "title": "OrderTracking",
+      "description": "Publicly queryable by exact orderNumber + verified by emailHash without exposing full customer PII",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "emailHash": { "type": "string", "maxLength": 128 },
+        "orderStatus": { "type": "string", "maxLength": 40 },
+        "paymentStatus": { "type": "string", "maxLength": 40 },
+        "itemCount": { "type": "number" },
+        "total": { "type": "number" },
+        "currencyCode": { "type": "string", "maxLength": 10 },
+        "destinationSummary": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderNumber", "emailHash", "orderStatus", "paymentStatus", "total", "updatedAt"]
+    },
+    "SellerOrder": {
+      "title": "SellerOrder",
+      "description": "Commission-calculated seller order view isolating customer PII unless authorized",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "sellerId": { "type": "string", "maxLength": 128 },
+        "sellerOwnerUid": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "authorizedCustomerEmail": { "type": "string", "maxLength": 160 },
+        "shippingCountry": { "type": "string", "maxLength": 80 },
+        "shippingCity": { "type": "string", "maxLength": 80 },
+        "items": { "type": "array" },
+        "grossAmount": { "type": "number" },
+        "commissionRate": { "type": "number" },
+        "commissionAmount": { "type": "number" },
+        "sellerEarnings": { "type": "number" },
+        "adminEarnings": { "type": "number" },
+        "orderStatus": { "type": "string", "maxLength": 40 },
+        "paymentStatus": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "orderId", "orderNumber", "sellerId", "sellerOwnerUid", "grossAmount", "commissionRate", "sellerEarnings", "adminEarnings", "createdAt"]
+    },
+    "SellerPayout": {
+      "title": "SellerPayout",
+      "description": "Admin-recorded seller payout disbursement",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "sellerId": { "type": "string", "maxLength": 128 },
+        "sellerOwnerUid": { "type": "string", "maxLength": 128 },
+        "sellerName": { "type": "string", "maxLength": 120 },
+        "amount": { "type": "number" },
+        "method": { "type": "string", "maxLength": 80 },
+        "reference": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Paid", "Reversed"] },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sellerId", "sellerOwnerUid", "amount", "method", "status", "createdAt"]
+    },
+    "CustomerProfile": {
+      "title": "CustomerProfile",
+      "description": "Authenticated customer account profile and saved addresses",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 300 },
+        "postalCode": { "type": "string", "maxLength": 32 },
+        "preferredLanguage": { "type": "string", "enum": ["en", "ar", "fr"] },
+        "preferredCurrency": { "type": "string", "maxLength": 10 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Customer product review linked to a product",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 80 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 1000 },
+        "verifiedPurchase": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "authorUid", "authorName", "rating", "comment", "createdAt"]
+    },
+    "MarketplaceSettings": {
+      "title": "MarketplaceSettings",
+      "description": "Admin-configurable shipping, currencies, commissions, banners, and support settings",
+      "type": "object",
+      "properties": {
+        "freeShippingThreshold": { "type": "number" },
+        "standardShippingFee": { "type": "number" },
+        "defaultCurrency": { "type": "string", "maxLength": 10 },
+        "currencies": { "type": "array" },
+        "commissionRates": { "type": "object" },
+        "promoBannerText": { "type": "string", "maxLength": 240 },
+        "heroHeadline": { "type": "string", "maxLength": 200 },
+        "supportEmail": { "type": "string", "maxLength": 160 },
+        "supportWhatsapp": { "type": "string", "maxLength": 40 },
+        "supportAddress": { "type": "string", "maxLength": 240 },
+        "analyticsMeasurementId": { "type": "string", "maxLength": 64 },
+        "payoneerWorkflowNote": { "type": "string", "maxLength": 500 },
+        "promoBannerEnabled": { "type": "boolean" },
+        "marketingHeadline": { "type": "string", "maxLength": 200 },
+        "campaignBannerText": { "type": "string", "maxLength": 240 },
+        "seoDefaultTitle": { "type": "string", "maxLength": 160 },
+        "seoDefaultDescription": { "type": "string", "maxLength": 320 },
+        "googleSearchConsoleVerification": { "type": "string", "maxLength": 128 },
+        "homepageSections": { "type": "object" },
+        "socialLinks": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["freeShippingThreshold", "standardShippingFee", "defaultCurrency", "commissionRates"]
+    },
+    "Inquiry": {
+      "title": "Inquiry",
+      "description": "Contact support message, newsletter signup, or custom wholesale manufacturing inquiry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["contact", "newsletter", "wholesale"] },
+        "name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 160 },
+        "country": { "type": "string", "maxLength": 80 },
+        "productType": { "type": "string", "maxLength": 100 },
+        "quantity": { "type": "string", "maxLength": 64 },
+        "sizeRequirements": { "type": "string", "maxLength": 240 },
+        "customizationDetails": { "type": "string", "maxLength": 500 },
+        "consentMarketing": { "type": "boolean" },
+        "subject": { "type": "string", "maxLength": 200 },
+        "message": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "email", "createdAt"]
+    },
+    "AnalyticsEvent": {
+      "title": "AnalyticsEvent",
+      "description": "Privacy-safe storefront traffic and conversion funnel telemetry",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "eventType": { "type": "string", "enum": ["page_view", "product_view", "add_to_cart", "checkout_start", "order_complete"] },
+        "productId": { "type": "string", "maxLength": 128 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "path": { "type": "string", "maxLength": 240 },
+        "utmSource": { "type": "string", "maxLength": 80 },
+        "utmMedium": { "type": "string", "maxLength": 80 },
+        "utmCampaign": { "type": "string", "maxLength": 100 },
+        "referrer": { "type": "string", "maxLength": 160 },
+        "value": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "eventType", "path", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Catalog of storefront products"
+    },
+    "/sellers/{sellerId}": {
+      "schema": { "$ref": "#/entities/Seller" },
+      "description": "Public seller store metadata without PII"
+    },
+    "/sellers/{sellerId}/private/contact": {
+      "schema": { "$ref": "#/entities/SellerPrivate" },
+      "description": "Private seller contact and payout credentials"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders isolated by customerUid or Admin"
+    },
+    "/orderTracking/{orderNumber}": {
+      "schema": { "$ref": "#/entities/OrderTracking" },
+      "description": "Non-PII order status lookup keyed by orderNumber"
+    },
+    "/sellerOrders/{sellerOrderId}": {
+      "schema": { "$ref": "#/entities/SellerOrder" },
+      "description": "Seller-scoped order splits and commission records"
+    },
+    "/sellerPayouts/{payoutId}": {
+      "schema": { "$ref": "#/entities/SellerPayout" },
+      "description": "Seller payout disbursements managed by Admin"
+    },
+    "/customers/{customerUid}": {
+      "schema": { "$ref": "#/entities/CustomerProfile" },
+      "description": "Customer account profile and saved addresses"
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Verified customer product reviews"
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/MarketplaceSettings" },
+      "description": "Admin-configurable store settings"
+    },
+    "/inquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/Inquiry" },
+      "description": "Support inquiries and newsletter signups"
+    },
+    "/analytics/{eventId}": {
+      "schema": { "$ref": "#/entities/AnalyticsEvent" },
+      "description": "Storefront view analytics"
+    }
+  }
+}

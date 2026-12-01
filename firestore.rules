@@ -1,0 +1,509 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'ukusa2439@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field) {
+      return !(field in data) || (data[field] is number && data[field] >= 0);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidStringList(listVal, maxItems) {
+      return listVal is list && listVal.size() <= maxItems && (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['id', 'name', 'category', 'price', 'image', 'sellerId', 'sellerOwnerUid', 'status', 'stock', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'name', 'description', 'image', 'images', 'category', 'subcategory',
+          'price', 'salePrice', 'sizes', 'colors', 'material', 'specifications',
+          'stock', 'sku', 'sellerId', 'sellerOwnerUid', 'sellerName', 'status',
+          'featured', 'isTrending', 'isNewArrival', 'isBestSeller', 'isGoldSeller',
+          'views', 'rating', 'ratingCount', 'seoTitle', 'seoDescription', 'tags',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 160 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 64 &&
+        data.price is number && data.price >= 0 && data.price <= 100000 &&
+        data.image is string && data.image.size() <= 1000 &&
+        data.sellerId is string && data.sellerId.size() <= 128 &&
+        data.sellerOwnerUid is string && data.sellerOwnerUid.size() <= 128 &&
+        data.status in ['active', 'draft', 'archived'] &&
+        data.stock is number && data.stock >= 0 && data.stock <= 1000000 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        isOptionalString(data, 'description', 4000) &&
+        isOptionalString(data, 'subcategory', 64) &&
+        isOptionalString(data, 'material', 240) &&
+        isOptionalString(data, 'specifications', 2000) &&
+        isOptionalString(data, 'sku', 64) &&
+        isOptionalString(data, 'sellerName', 120) &&
+        isOptionalString(data, 'seoTitle', 160) &&
+        isOptionalString(data, 'seoDescription', 320) &&
+        isOptionalString(data, 'updatedAt', 64) &&
+        isOptionalNumber(data, 'salePrice') &&
+        isOptionalNumber(data, 'views') &&
+        isOptionalNumber(data, 'rating') &&
+        isOptionalNumber(data, 'ratingCount') &&
+        isOptionalBool(data, 'featured') &&
+        isOptionalBool(data, 'isTrending') &&
+        isOptionalBool(data, 'isNewArrival') &&
+        isOptionalBool(data, 'isBestSeller') &&
+        isOptionalBool(data, 'isGoldSeller') &&
+        (!('images' in data) || isValidStringList(data.images, 40)) &&
+        (!('sizes' in data) || isValidStringList(data.sizes, 20)) &&
+        (!('colors' in data) || isValidStringList(data.colors, 20)) &&
+        (!('tags' in data) || isValidStringList(data.tags, 20));
+    }
+
+    function isValidSeller(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'shopName', 'showName', 'status', 'tier', 'isGoldSeller', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'ownerUid', 'shopName', 'showName', 'fullName', 'businessType',
+          'country', 'city', 'status', 'tier', 'isGoldSeller', 'rank',
+          'customCommissionRate', 'totalSales', 'totalRevenue', 'allowCustomerEmailView',
+          'lastActiveAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.ownerUid is string && data.ownerUid.size() <= 128 &&
+        data.shopName is string && data.shopName.size() >= 2 && data.shopName.size() <= 100 &&
+        data.showName is string && data.showName.size() >= 2 && data.showName.size() <= 80 && data.showName.matches('^[a-z0-9\\-]+$') &&
+        data.status in ['pending', 'active', 'suspended', 'rejected'] &&
+        data.tier in ['standard', 'seller', 'gold'] &&
+        data.isGoldSeller is bool &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        isOptionalString(data, 'fullName', 120) &&
+        isOptionalString(data, 'businessType', 64) &&
+        isOptionalString(data, 'country', 80) &&
+        isOptionalString(data, 'city', 80) &&
+        isOptionalString(data, 'lastActiveAt', 64) &&
+        isOptionalString(data, 'updatedAt', 64) &&
+        isOptionalNumber(data, 'rank') &&
+        isOptionalNumber(data, 'customCommissionRate') &&
+        isOptionalNumber(data, 'totalSales') &&
+        isOptionalNumber(data, 'totalRevenue') &&
+        isOptionalBool(data, 'allowCustomerEmailView');
+    }
+
+    function isValidSellerPrivate(data) {
+      return data.keys().hasAll(['sellerId', 'ownerUid', 'email']) &&
+        data.keys().hasOnly(['sellerId', 'ownerUid', 'email', 'whatsapp', 'contactNumber', 'paymentDetails', 'updatedAt']) &&
+        isValidId(data.sellerId) &&
+        data.ownerUid is string && data.ownerUid.size() <= 128 &&
+        data.email is string && data.email.size() <= 160 &&
+        isOptionalString(data, 'whatsapp', 40) &&
+        isOptionalString(data, 'contactNumber', 40) &&
+        isOptionalString(data, 'paymentDetails', 500) &&
+        isOptionalString(data, 'updatedAt', 64);
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['id', 'orderNumber', 'customerName', 'customerEmail', 'items', 'total', 'orderStatus', 'paymentStatus', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'orderNumber', 'customerUid', 'customerName', 'customerEmail', 'customerPhone',
+          'country', 'city', 'address', 'postalCode', 'items', 'subtotal', 'shippingCost',
+          'total', 'currencyCode', 'orderStatus', 'paymentStatus', 'paymentInstructions',
+          'paymentLink', 'internalNotes', 'emailNotificationStatus', 'whatsappNotificationStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.orderNumber is string && data.orderNumber.size() <= 40 &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+        data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 160 &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 50 &&
+        data.total is number && data.total >= 0 && data.total <= 1000000 &&
+        data.orderStatus in ['Order Received', 'Under Review', 'Confirmed', 'Awaiting Payment', 'Paid', 'Processing', 'Shipped', 'Delivered', 'Cancelled'] &&
+        data.paymentStatus in ['Awaiting Review', 'Awaiting Payment', 'Payment Submitted', 'Paid', 'Payment Failed', 'Refunded'] &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        isOptionalString(data, 'customerUid', 128) &&
+        isOptionalString(data, 'customerPhone', 40) &&
+        isOptionalString(data, 'country', 80) &&
+        isOptionalString(data, 'city', 80) &&
+        isOptionalString(data, 'address', 300) &&
+        isOptionalString(data, 'postalCode', 32) &&
+        isOptionalString(data, 'currencyCode', 10) &&
+        isOptionalString(data, 'paymentInstructions', 1000) &&
+        isOptionalString(data, 'paymentLink', 500) &&
+        isOptionalString(data, 'internalNotes', 1000) &&
+        isOptionalString(data, 'emailNotificationStatus', 200) &&
+        isOptionalString(data, 'whatsappNotificationStatus', 200) &&
+        isOptionalString(data, 'updatedAt', 64) &&
+        isOptionalNumber(data, 'subtotal') &&
+        isOptionalNumber(data, 'shippingCost');
+    }
+
+    function isValidOrderTracking(data) {
+      return data.keys().hasAll(['orderNumber', 'emailHash', 'orderStatus', 'paymentStatus', 'total', 'updatedAt']) &&
+        data.keys().hasOnly(['orderNumber', 'emailHash', 'orderStatus', 'paymentStatus', 'itemCount', 'total', 'currencyCode', 'destinationSummary', 'updatedAt']) &&
+        data.orderNumber is string && data.orderNumber.size() <= 40 &&
+        data.emailHash is string && data.emailHash.size() <= 128 &&
+        data.orderStatus is string && data.orderStatus.size() <= 40 &&
+        data.paymentStatus is string && data.paymentStatus.size() <= 40 &&
+        data.total is number && data.total >= 0 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        isOptionalNumber(data, 'itemCount') &&
+        isOptionalString(data, 'currencyCode', 10) &&
+        isOptionalString(data, 'destinationSummary', 160);
+    }
+
+    function isValidSellerOrder(data) {
+      return data.keys().hasAll(['id', 'orderId', 'orderNumber', 'sellerId', 'sellerOwnerUid', 'grossAmount', 'commissionRate', 'sellerEarnings', 'adminEarnings', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'orderId', 'orderNumber', 'sellerId', 'sellerOwnerUid', 'customerName',
+          'authorizedCustomerEmail', 'shippingCountry', 'shippingCity', 'items',
+          'grossAmount', 'commissionRate', 'commissionAmount', 'sellerEarnings',
+          'adminEarnings', 'orderStatus', 'paymentStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.orderId is string && data.orderId.size() <= 128 &&
+        data.orderNumber is string && data.orderNumber.size() <= 40 &&
+        data.sellerId is string && data.sellerId.size() <= 128 &&
+        data.sellerOwnerUid is string && data.sellerOwnerUid.size() <= 128 &&
+        data.grossAmount is number && data.grossAmount >= 0 &&
+        data.commissionRate is number && data.commissionRate >= 0 && data.commissionRate <= 100 &&
+        data.sellerEarnings is number && data.sellerEarnings >= 0 &&
+        data.adminEarnings is number && data.adminEarnings >= 0 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        isOptionalString(data, 'customerName', 120) &&
+        isOptionalString(data, 'authorizedCustomerEmail', 160) &&
+        isOptionalString(data, 'shippingCountry', 80) &&
+        isOptionalString(data, 'shippingCity', 80) &&
+        isOptionalString(data, 'orderStatus', 40) &&
+        isOptionalString(data, 'paymentStatus', 40) &&
+        isOptionalString(data, 'updatedAt', 64) &&
+        isOptionalNumber(data, 'commissionAmount') &&
+        (!('items' in data) || (data.items is list && data.items.size() <= 50));
+    }
+
+    function isValidSellerPayout(data) {
+      return data.keys().hasAll(['id', 'sellerId', 'sellerOwnerUid', 'amount', 'method', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'sellerId', 'sellerOwnerUid', 'sellerName', 'amount', 'method', 'reference', 'status', 'note', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.sellerId is string && data.sellerId.size() <= 128 &&
+        data.sellerOwnerUid is string && data.sellerOwnerUid.size() <= 128 &&
+        data.amount is number && data.amount > 0 &&
+        data.method is string && data.method.size() <= 80 &&
+        data.status in ['Paid', 'Reversed'] &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        isOptionalString(data, 'sellerName', 120) &&
+        isOptionalString(data, 'reference', 120) &&
+        isOptionalString(data, 'note', 500);
+    }
+
+    function isValidCustomerProfile(data, uid) {
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'fullName', 'email', 'phone', 'country', 'city', 'address', 'postalCode', 'preferredLanguage', 'preferredCurrency', 'updatedAt']) &&
+        data.uid == uid &&
+        data.fullName is string && data.fullName.size() <= 120 &&
+        data.email is string && data.email.size() <= 160 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        isOptionalString(data, 'phone', 40) &&
+        isOptionalString(data, 'country', 80) &&
+        isOptionalString(data, 'city', 80) &&
+        isOptionalString(data, 'address', 300) &&
+        isOptionalString(data, 'postalCode', 32) &&
+        isOptionalString(data, 'preferredCurrency', 10) &&
+        (!('preferredLanguage' in data) || data.preferredLanguage in ['en', 'ar', 'fr']);
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['id', 'productId', 'authorUid', 'authorName', 'rating', 'comment', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'productId', 'authorUid', 'authorName', 'rating', 'comment', 'verifiedPurchase', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.productId) &&
+        data.authorUid is string && data.authorUid.size() <= 128 &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+        data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+        data.comment is string && data.comment.size() >= 3 && data.comment.size() <= 1000 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        isOptionalBool(data, 'verifiedPurchase');
+    }
+
+    function isValidInquiry(data) {
+      return data.keys().hasAll(['id', 'type', 'email', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'type', 'name', 'email', 'country', 'productType', 'quantity',
+          'sizeRequirements', 'customizationDetails', 'consentMarketing',
+          'subject', 'message', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.type in ['contact', 'newsletter', 'wholesale'] &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        isOptionalString(data, 'name', 120) &&
+        isOptionalString(data, 'country', 80) &&
+        isOptionalString(data, 'productType', 100) &&
+        isOptionalString(data, 'quantity', 64) &&
+        isOptionalString(data, 'sizeRequirements', 240) &&
+        isOptionalString(data, 'customizationDetails', 500) &&
+        isOptionalBool(data, 'consentMarketing') &&
+        isOptionalString(data, 'subject', 200) &&
+        isOptionalString(data, 'message', 2000);
+    }
+
+    function isValidAnalyticsEvent(data) {
+      return data.keys().hasAll(['id', 'eventType', 'path', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'eventType', 'productId', 'orderId', 'path',
+          'utmSource', 'utmMedium', 'utmCampaign', 'referrer', 'value', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.eventType in ['page_view', 'product_view', 'add_to_cart', 'checkout_start', 'order_complete'] &&
+        data.path is string && data.path.size() <= 240 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        isOptionalString(data, 'productId', 128) &&
+        isOptionalString(data, 'orderId', 128) &&
+        isOptionalString(data, 'utmSource', 80) &&
+        isOptionalString(data, 'utmMedium', 80) &&
+        isOptionalString(data, 'utmCampaign', 100) &&
+        isOptionalString(data, 'referrer', 160) &&
+        isOptionalNumber(data, 'value');
+    }
+
+    function isApprovedSellerOwner(sellerId) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/sellers/$(sellerId)) &&
+        get(/databases/$(database)/documents/sellers/$(sellerId)).data.ownerUid == request.auth.uid &&
+        get(/databases/$(database)/documents/sellers/$(sellerId)).data.status == 'active';
+    }
+
+    // Connection test path
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Admins registry (read own or admin; write denied via client)
+    match /admins/{adminUid} {
+      allow get: if isOwner(adminUid) || isAdmin();
+      allow list, write: if false;
+    }
+
+    // Public Product Catalog
+    match /products/{productId} {
+      allow list: if true;
+      allow get: if isValidId(productId);
+      allow create: if isValidId(productId) && isValidProduct(incoming()) && (
+        isAdmin() ||
+        (
+          isApprovedSellerOwner(incoming().sellerId) &&
+          incoming().sellerOwnerUid == request.auth.uid &&
+          incoming().isGoldSeller == false &&
+          incoming().featured == false
+        )
+      );
+      allow update: if isValidId(productId) && isValidProduct(incoming()) && (
+        isAdmin() ||
+        (
+          isApprovedSellerOwner(existing().sellerId) &&
+          existing().sellerOwnerUid == request.auth.uid &&
+          incoming().sellerId == existing().sellerId &&
+          incoming().sellerOwnerUid == existing().sellerOwnerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().isGoldSeller == existing().isGoldSeller &&
+          incoming().featured == existing().featured &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'image', 'images', 'category', 'subcategory',
+            'price', 'salePrice', 'sizes', 'colors', 'material', 'specifications',
+            'stock', 'sku', 'status', 'seoTitle', 'seoDescription', 'tags', 'updatedAt'
+          ])
+        )
+      );
+      allow delete: if isValidId(productId) && (
+        isAdmin() ||
+        (isApprovedSellerOwner(existing().sellerId) && existing().sellerOwnerUid == request.auth.uid)
+      );
+    }
+
+    // Public Seller Storefronts (No PII)
+    match /sellers/{sellerId} {
+      allow list: if true;
+      allow get: if isValidId(sellerId);
+      allow create: if isValidId(sellerId) && isValidSeller(incoming()) && (
+        isAdmin() ||
+        (
+          isVerifiedUser() &&
+          incoming().ownerUid == request.auth.uid &&
+          incoming().status == 'pending' &&
+          incoming().tier == 'standard' &&
+          incoming().isGoldSeller == false &&
+          !('customCommissionRate' in incoming())
+        )
+      );
+      allow update: if isValidId(sellerId) && isValidSeller(incoming()) && (
+        isAdmin() ||
+        (
+          isVerifiedUser() &&
+          existing().ownerUid == request.auth.uid &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().status == existing().status &&
+          incoming().tier == existing().tier &&
+          incoming().isGoldSeller == existing().isGoldSeller &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'shopName', 'fullName', 'businessType', 'country', 'city', 'lastActiveAt', 'updatedAt'
+          ])
+        )
+      );
+      allow delete: if isValidId(sellerId) && isAdmin();
+
+      // Split Collection: Private seller contact & payout info
+      match /private/contact {
+        allow get: if isValidId(sellerId) && (isAdmin() || (isVerifiedUser() && resource.data.ownerUid == request.auth.uid));
+        allow list: if false;
+        allow create: if isValidId(sellerId) && isValidSellerPrivate(incoming()) && (
+          isAdmin() || (isVerifiedUser() && incoming().ownerUid == request.auth.uid && incoming().sellerId == sellerId)
+        );
+        allow update: if isValidId(sellerId) && isValidSellerPrivate(incoming()) && (
+          isAdmin() || (isVerifiedUser() && existing().ownerUid == request.auth.uid && incoming().ownerUid == existing().ownerUid && incoming().sellerId == existing().sellerId)
+        );
+        allow delete: if isValidId(sellerId) && isAdmin();
+      }
+    }
+
+    // Customer Orders (Strict PII Isolation)
+    match /orders/{orderId} {
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.customerUid == request.auth.uid);
+      allow get: if isValidId(orderId) && (isAdmin() || (isVerifiedUser() && resource.data.customerUid == request.auth.uid));
+      allow create: if isValidId(orderId) && isValidOrder(incoming()) && (
+        isAdmin() || (
+          incoming().orderStatus == 'Order Received' &&
+          incoming().paymentStatus == 'Awaiting Review' &&
+          (!('customerUid' in incoming()) || incoming().customerUid == '' || (isVerifiedUser() && incoming().customerUid == request.auth.uid))
+        )
+      );
+      allow update, delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // Order Tracking Lookup (No full PII, single-doc get only, no list scraping)
+    match /orderTracking/{orderNumber} {
+      allow get: if isValidId(orderNumber);
+      allow list: if false;
+      allow create: if isValidId(orderNumber) && isValidOrderTracking(incoming()) &&
+        incoming().orderNumber == orderNumber && (
+          isAdmin() || (
+            incoming().orderStatus == 'Order Received' &&
+            incoming().paymentStatus == 'Awaiting Review'
+          )
+        );
+      allow update, delete: if isValidId(orderNumber) && isAdmin();
+    }
+
+    // Seller Order Splits & Commissions
+    match /sellerOrders/{sellerOrderId} {
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.sellerOwnerUid == request.auth.uid);
+      allow get: if isValidId(sellerOrderId) && (isAdmin() || (isVerifiedUser() && resource.data.sellerOwnerUid == request.auth.uid));
+      allow create: if isValidId(sellerOrderId) && isValidSellerOrder(incoming()) && (
+        isAdmin() || !('authorizedCustomerEmail' in incoming())
+      );
+      allow update: if isValidId(sellerOrderId) && isValidSellerOrder(incoming()) && (
+        isAdmin() ||
+        (
+          isVerifiedUser() &&
+          existing().sellerOwnerUid == request.auth.uid &&
+          incoming().sellerOwnerUid == existing().sellerOwnerUid &&
+          incoming().sellerId == existing().sellerId &&
+          incoming().orderId == existing().orderId &&
+          incoming().grossAmount == existing().grossAmount &&
+          incoming().commissionRate == existing().commissionRate &&
+          incoming().sellerEarnings == existing().sellerEarnings &&
+          incoming().adminEarnings == existing().adminEarnings &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'updatedAt'])
+        )
+      );
+      allow delete: if isValidId(sellerOrderId) && isAdmin();
+    }
+
+    // Seller Payout Ledger
+    match /sellerPayouts/{payoutId} {
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.sellerOwnerUid == request.auth.uid);
+      allow get: if isValidId(payoutId) && (isAdmin() || (isVerifiedUser() && resource.data.sellerOwnerUid == request.auth.uid));
+      allow create, update: if isValidId(payoutId) && isAdmin() && isValidSellerPayout(incoming());
+      allow delete: if isValidId(payoutId) && isAdmin();
+    }
+
+    // Customer Profiles
+    match /customers/{customerUid} {
+      allow list: if isAdmin();
+      allow get: if isValidId(customerUid) && (isOwner(customerUid) || isAdmin());
+      allow create, update: if isValidId(customerUid) && (isOwner(customerUid) || isAdmin()) && isValidCustomerProfile(incoming(), customerUid);
+      allow delete: if isValidId(customerUid) && isAdmin();
+    }
+
+    // Product Reviews
+    match /reviews/{reviewId} {
+      allow list: if true;
+      allow get: if isValidId(reviewId);
+      allow create: if isValidId(reviewId) && isVerifiedUser() && isValidReview(incoming()) &&
+        incoming().authorUid == request.auth.uid &&
+        isValidId(incoming().productId);
+      allow update: if isValidId(reviewId) && isValidReview(incoming()) && (
+        isAdmin() || (isOwner(existing().authorUid) && incoming().authorUid == existing().authorUid && incoming().productId == existing().productId)
+      );
+      allow delete: if isValidId(reviewId) && (isAdmin() || isOwner(existing().authorUid));
+    }
+
+    // Marketplace Settings (Admin writable, public read for currencies/shipping/banners)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if false;
+      allow write: if isValidId(settingId) && isAdmin();
+    }
+
+    // Support Inquiries & Newsletter (Admin read only)
+    match /inquiries/{inquiryId} {
+      allow create: if isValidId(inquiryId) && isValidInquiry(incoming());
+      allow get, list, delete: if isAdmin();
+      allow update: if false;
+    }
+
+    // Storefront Analytics Events (Admin read only)
+    match /analytics/{eventId} {
+      allow create: if isValidId(eventId) && isValidAnalyticsEvent(incoming());
+      allow get, list, delete: if isAdmin();
+      allow update: if false;
+    }
+  }
+}

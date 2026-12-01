@@ -1,0 +1,24 @@
+[
+  {
+    "backupLabel": "W LORD MARKET Backup 1",
+    "backupNumber": 1,
+    "archiveFile": "backups/W_LORD_MARKET_Backup_1_2026-12-01.zip",
+    "createdAt": "2026-12-01T18:29:43.492Z",
+    "projectVersion": "0.0.0",
+    "gitCommitId": "Not initialized (standalone workspace)",
+    "databaseBackupDate": "Export live JSON via Admin Console -> Backup & Recovery",
+    "changesIncluded": "Full verified W LORD MARKET source code, catalog, backup utility, security rules, and recovery docs",
+    "buildStatus": "Verified Passed",
+    "fileCount": 60,
+    "zipSizeBytes": 3610962,
+    "sha256": "aae4a8661e261c875e5cac8bd7ffa701fefeee3a062e13d5cbfc7a6baa443646",
+    "verificationStatus": {
+      "requiredFilesOk": true,
+      "foldersPreservedOk": true,
+      "importsValid": true,
+      "secretScanClean": true,
+      "buildPassed": true,
+      "verifiedAt": "2026-12-01T18:29:51.578Z"
+    }
+  }
+]
