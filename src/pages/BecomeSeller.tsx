@@ -72,7 +72,7 @@ export const BecomeSeller: React.FC = () => {
             <div className="flex justify-between border-b border-white/10 pb-2">
               <span className="text-gray-300">Commission Range</span>
               <span className="font-mono-num font-bold text-white">
-                {settings.commissionRates.gold}% – {settings.commissionRates.standard}%
+                {settings.commissionRates.standard}% – {settings.commissionRates.gold}%
               </span>
             </div>
             <div className="flex justify-between">
@@ -95,25 +95,25 @@ export const BecomeSeller: React.FC = () => {
                 step: '01',
                 icon: Store,
                 title: 'Register & Verify',
-                desc: 'Sign in with Google, enter your workshop or brand handle, city, and payout info in the mobile-friendly Seller Registration form.',
+                desc: 'Sign in with Google and submit your manufacturer, wholesaler, or brand profile including country, categories, and optional documents.',
               },
               {
                 step: '02',
                 icon: ShieldCheck,
                 title: 'Admin Review & Approval',
-                desc: 'New applications enter Pending review. Once approved by an Administrator, your storefront becomes active across the marketplace.',
+                desc: 'New applications enter Pending review. Once approved by an Administrator, your storefront becomes active across the global marketplace.',
               },
               {
                 step: '03',
                 icon: Upload,
-                title: 'Upload Products & Stock',
-                desc: 'Publish listings with USD pricing, size variants, colors, fabric GSM details, multiple product photos, and live inventory counts.',
+                title: 'Upload Products & Wholesale MOQ',
+                desc: 'Publish retail and wholesale USD pricing, MOQ tiers, size variants, custom manufacturing notes, and live inventory counts.',
               },
               {
                 step: '04',
                 icon: Package,
                 title: 'Fulfill & Track Earnings',
-                desc: 'View only your store’s authorized order splits, update fulfillment progress, and monitor gross sales minus transparent platform commission.',
+                desc: 'Confirm preparation on authorized order splits, track fulfillment, and monitor gross sales minus transparent platform commission and refunds.',
               },
             ].map((item) => {
               const Icon = item.icon;
@@ -146,25 +146,25 @@ export const BecomeSeller: React.FC = () => {
               Transparent Marketplace Tiers
             </h2>
             <p className="text-xs text-gray-600 leading-relaxed">
-              Your seller dashboard automatically computes net earnings on every order split (`Gross Sales − Commission Rate = Net Seller Earnings`) and tracks all paid settlements recorded by Admin.
+              Your seller dashboard automatically computes net earnings on every order split (Gross Sales − Refund Adjustments − Commission Rate = Net Seller Earnings) and tracks pending and paid settlements recorded by Admin.
             </p>
 
             <div className="grid sm:grid-cols-3 gap-4">
               {[
                 {
-                  name: 'Standard Seller',
+                  name: 'New Seller',
                   rate: `${settings.commissionRates.standard}%`,
-                  note: 'Default tier for newly approved storefronts with full product & order tools.',
+                  note: 'Starting tier for newly approved storefronts with full product, MOQ & order tools.',
                 },
                 {
-                  name: 'Verified Seller',
+                  name: 'Standard Seller',
                   rate: `${settings.commissionRates.seller}%`,
-                  note: 'Reduced rate for active sellers maintaining reliable stock and fulfillment.',
+                  note: 'Established manufacturers and wholesalers maintaining verified dispatch quality.',
                 },
                 {
                   name: 'Gold Seller',
                   rate: `${settings.commissionRates.gold}%`,
-                  note: 'Lowest commission rate plus Gold Seller badge and priority homepage placement.',
+                  note: 'Flagship manufacturers (5%–8% tier) with Gold badge and priority storefront showcase.',
                 },
               ].map((tier) => (
                 <div key={tier.name} className="border border-gray-200 p-4 bg-[#F8F9FA]">
@@ -191,7 +191,7 @@ export const BecomeSeller: React.FC = () => {
             <ul className="space-y-2.5 text-xs text-gray-300">
               <li className="flex items-start gap-2">
                 <CheckCircle2 size={14} className="text-[#FBBF24] shrink-0 mt-0.5" />
-                <span>Reduced {settings.commissionRates.gold}% platform fee on verified storefront sales.</span>
+                <span>Featured {settings.commissionRates.gold}% Gold tier commission (5%–8% admin-configurable).</span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 size={14} className="text-[#FBBF24] shrink-0 mt-0.5" />
@@ -199,7 +199,7 @@ export const BecomeSeller: React.FC = () => {
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 size={14} className="text-[#FBBF24] shrink-0 mt-0.5" />
-                <span>Eligible for featured homepage Gold Seller showcase sections controlled by Admin.</span>
+                <span>Eligible for featured homepage Gold Seller showcase and direct wholesale quote routing.</span>
               </li>
               <li className="flex items-start gap-2">
                 <Globe size={14} className="text-[#60A5FA] shrink-0 mt-0.5" />

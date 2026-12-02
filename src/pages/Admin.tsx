@@ -4,7 +4,6 @@ import {
   BarChart3,
   Check,
   Database,
-  DollarSign,
   Download,
   Edit2,
   FileCheck2,
@@ -32,6 +31,11 @@ import {
   sanitizeSafeUrl,
 } from '../services/authUtils';
 import {
+  clampGoldCommissionRate,
+  GOLD_COMMISSION_RANGE,
+  isProductPubliclyVisible,
+} from '../services/commissionUtils';
+import {
   BackupRestoreReport,
   BackupVerificationReport,
   BackupVersionEntry,
@@ -51,11 +55,9 @@ import {
   OrderStatus,
   PaymentStatus,
   Product,
-  Seller,
-  SellerStatus,
-  SellerTier,
   SocialLinksConfig,
 } from '../types/marketplace';
+import AdminSellerControlCenter from '../components/AdminSellerControlCenter';
 import ProductImage from '../components/ProductImage';
 import SEO from '../components/SEO';
 
@@ -98,11 +100,6 @@ export const Admin: React.FC = () => {
     seedCatalogToCloud,
     updateOrderAdmin,
     deleteOrderAdmin,
-    updateSellerAdmin,
-    deleteSellerAdmin,
-    recordSellerPayoutAdmin,
-    getCommissionRateForSeller,
-    getSellerFinancials,
     updateMarketplaceSettings,
   } = useStore();
 
@@ -115,11 +112,14 @@ export const Admin: React.FC = () => {
   const [pCat, setPCat] = useState(CATEGORIES[0].id);
   const [pPrice, setPPrice] = useState('55');
   const [pSalePrice, setPSalePrice] = useState('');
+  const [pWholesalePrice, setPWholesalePrice] = useState('');
+  const [pMinOrderQty, setPMinOrderQty] = useState('1');
   const [pStock, setPStock] = useState('150');
   const [pSellerId, setPSellerId] = useState('wlord-official');
   const [pSizes, setPSizes] = useState('S, M, L, XL, 2XL');
   const [pColors, setPColors] = useState('Black, Navy, White');
   const [pMaterial, setPMaterial] = useState('');
+  const [pCustomOptions, setPCustomOptions] = useState('');
   const [pDesc, setPDesc] = useState('');
   const [pImages, setPImages] = useState('');
   const [pFeatured, setPFeatured] = useState(false);
@@ -138,13 +138,6 @@ export const Admin: React.FC = () => {
   const [paymentLinkDraft, setPaymentLinkDraft] = useState('');
   const [paymentNotesDraft, setPaymentNotesDraft] = useState('');
   const [internalNotesDraft, setInternalNotesDraft] = useState('');
-
-  // Seller filters & payout modal
-  const [showInactiveOnly, setShowInactiveOnly] = useState(false);
-  const [payoutTarget, setPayoutTarget] = useState<Seller | null>(null);
-  const [payoutAmount, setPayoutAmount] = useState('');
-  const [payoutMethod, setPayoutMethod] = useState('Payoneer / Bank Transfer');
-  const [payoutRef, setPayoutRef] = useState('');
 
   // Inquiries filter
   const [inquiryFilter, setInquiryFilter] = useState<'all' | 'wholesale' | 'contact' | 'newsletter'>('all');
@@ -186,13 +179,6 @@ export const Admin: React.FC = () => {
 
   const sourceBackupVersions = (backupVersionsData || []) as BackupVersionEntry[];
 
-  const inactiveCutoffMs = Date.now() - 60 * 24 * 60 * 60 * 1000;
-
-  const isSellerInactive2Months = (s: Seller) => {
-    const refDate = Date.parse(s.lastActiveAt || s.updatedAt || s.createdAt || '');
-    return Number.isFinite(refDate) && refDate < inactiveCutoffMs;
-  };
-
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
     if (!q) return orders;
@@ -203,11 +189,6 @@ export const Admin: React.FC = () => {
         o.customerEmail.toLowerCase().includes(q)
     );
   }, [orders, orderSearch]);
-
-  const filteredSellers = useMemo(() => {
-    if (!showInactiveOnly) return sellers;
-    return sellers.filter(isSellerInactive2Months);
-  }, [sellers, showInactiveOnly]);
 
   const adminFilteredProducts = useMemo(() => {
     const q = adminProductSearch.trim().toLowerCase();
@@ -338,9 +319,12 @@ export const Admin: React.FC = () => {
     setPCat(CATEGORIES[0].id);
     setPPrice('55');
     setPSalePrice('');
+    setPWholesalePrice('');
+    setPMinOrderQty('1');
     setPStock('150');
     setPSellerId('wlord-official');
     setPMaterial('');
+    setPCustomOptions('');
     setPDesc('');
     setPImages('');
     setPFeatured(false);
@@ -356,11 +340,14 @@ export const Admin: React.FC = () => {
     setPCat(p.category);
     setPPrice(String(p.price));
     setPSalePrice(p.salePrice ? String(p.salePrice) : '');
+    setPWholesalePrice(p.wholesalePrice ? String(p.wholesalePrice) : '');
+    setPMinOrderQty(p.minOrderQty ? String(p.minOrderQty) : '1');
     setPStock(String(p.stock));
     setPSellerId(p.sellerId);
     setPSizes((p.sizes || ['S', 'M', 'L', 'XL']).join(', '));
     setPColors((p.colors || ['Black', 'White']).join(', '));
     setPMaterial(p.material || '');
+    setPCustomOptions(p.customizationOptions || '');
     setPDesc(p.description || '');
     setPImages([p.image, ...(p.images || [])].filter(Boolean).join('\n'));
     setPFeatured(Boolean(p.featured));
@@ -392,6 +379,8 @@ export const Admin: React.FC = () => {
       category: pCat,
       price: Number(pPrice),
       salePrice: pSalePrice ? Number(pSalePrice) : undefined,
+      wholesalePrice: pWholesalePrice ? Number(pWholesalePrice) : undefined,
+      minOrderQty: pMinOrderQty ? Math.max(1, Number(pMinOrderQty)) : undefined,
       stock: Number(pStock),
       sizes: pSizes
         .split(',')
@@ -402,6 +391,7 @@ export const Admin: React.FC = () => {
         .map((x) => x.trim())
         .filter(Boolean),
       material: pMaterial,
+      customizationOptions: pCustomOptions,
       description: pDesc,
       image: urls[0],
       images: urls,
@@ -409,6 +399,7 @@ export const Admin: React.FC = () => {
       sellerOwnerUid: assignedSeller?.ownerUid || 'wlord-official',
       sellerName: assignedSeller?.shopName || 'W LORD MARKET Official',
       status: 'active',
+      approvalStatus: 'approved',
       featured: pFeatured,
       isTrending: pTrending,
       isNewArrival: pNewArrival,
@@ -445,6 +436,7 @@ export const Admin: React.FC = () => {
             sellerOwnerUid: 'wlord-official',
             sellerName: 'W LORD MARKET Official',
             status: 'active',
+            approvalStatus: 'approved',
             featured: true,
             isGoldSeller: true,
           });
@@ -478,23 +470,6 @@ export const Admin: React.FC = () => {
     });
     notify(`Updated payment details for ${selectedOrder.orderNumber}.`);
     setSelectedOrder(null);
-  };
-
-  const handleRecordPayout = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!payoutTarget) return;
-    const amt = Number(payoutAmount);
-    if (!Number.isFinite(amt) || amt <= 0) return;
-    await recordSellerPayoutAdmin({
-      seller: payoutTarget,
-      amount: amt,
-      method: payoutMethod,
-      reference: payoutRef,
-    });
-    notify(`Recorded payout of ${formatPrice(amt)} to ${payoutTarget.shopName}.`);
-    setPayoutTarget(null);
-    setPayoutAmount('');
-    setPayoutRef('');
   };
 
   const totalRevenue = orders
@@ -741,11 +716,37 @@ export const Admin: React.FC = () => {
                   placeholder="Colors (comma separated)"
                   className="w-full border border-gray-300 px-3 py-2 text-sm"
                 />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={pWholesalePrice}
+                    onChange={(e) => setPWholesalePrice(e.target.value)}
+                    placeholder="Wholesale Unit USD"
+                    className="border border-gray-300 px-3 py-2 text-sm font-mono-num"
+                  />
+                  <input
+                    type="number"
+                    min="1"
+                    value={pMinOrderQty}
+                    onChange={(e) => setPMinOrderQty(e.target.value)}
+                    placeholder="Min Order Qty (MOQ)"
+                    className="border border-gray-300 px-3 py-2 text-sm font-mono-num"
+                  />
+                </div>
                 <input
                   type="text"
                   value={pMaterial}
                   onChange={(e) => setPMaterial(e.target.value)}
                   placeholder="Material & GSM"
+                  className="w-full border border-gray-300 px-3 py-2 text-sm"
+                />
+                <input
+                  type="text"
+                  value={pCustomOptions}
+                  onChange={(e) => setPCustomOptions(e.target.value)}
+                  placeholder="Customization options (embroidery, sublimation, labels)"
                   className="w-full border border-gray-300 px-3 py-2 text-sm"
                 />
                 <textarea
@@ -1153,171 +1154,7 @@ export const Admin: React.FC = () => {
         )}
 
         {/* SELLERS */}
-        {tab === 'sellers' && (
-          <div className="space-y-6">
-            <div className="bg-white border border-gray-200 p-5 flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h2 className="font-display text-2xl font-extrabold uppercase">
-                  Seller Approval, Tiers, Commission &amp; Inactivity
-                </h2>
-                <p className="text-xs text-gray-500">
-                  Approve/suspend/delete sellers, assign Gold Seller badges, record payouts, and flag accounts inactive &gt; 60 days.
-                </p>
-              </div>
-              <label className="inline-flex items-center gap-2 text-xs font-bold uppercase cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={showInactiveOnly}
-                  onChange={(e) => setShowInactiveOnly(e.target.checked)}
-                />
-                <span>Filter 2-Month Inactive Sellers</span>
-              </label>
-            </div>
-
-            {payoutTarget && (
-              <form
-                onSubmit={handleRecordPayout}
-                className="bg-white border-2 border-emerald-700 p-6 space-y-3"
-              >
-                <div className="flex justify-between items-center">
-                  <h3 className="font-display text-xl font-extrabold uppercase">
-                    Record Payout to {payoutTarget.shopName}
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => setPayoutTarget(null)}
-                    className="text-xs underline cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                </div>
-                <div className="grid sm:grid-cols-3 gap-3">
-                  <input
-                    type="number"
-                    min="0.01"
-                    step="0.01"
-                    required
-                    value={payoutAmount}
-                    onChange={(e) => setPayoutAmount(e.target.value)}
-                    placeholder="Amount USD"
-                    className="border border-gray-300 px-3 py-2 text-sm"
-                  />
-                  <input
-                    type="text"
-                    required
-                    value={payoutMethod}
-                    onChange={(e) => setPayoutMethod(e.target.value)}
-                    placeholder="Payout Method"
-                    className="border border-gray-300 px-3 py-2 text-sm"
-                  />
-                  <input
-                    type="text"
-                    value={payoutRef}
-                    onChange={(e) => setPayoutRef(e.target.value)}
-                    placeholder="Transaction Reference"
-                    className="border border-gray-300 px-3 py-2 text-sm"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  className="bg-emerald-700 text-white px-5 py-2.5 text-xs font-bold uppercase tracking-widest cursor-pointer"
-                >
-                  Save Payout Record
-                </button>
-              </form>
-            )}
-
-            <div className="grid gap-4">
-              {filteredSellers.map((s) => {
-                const fin = getSellerFinancials(s.id);
-                const inactive = isSellerInactive2Months(s);
-                const rate = getCommissionRateForSeller(s.id);
-                return (
-                  <div
-                    key={s.id}
-                    className="bg-white border border-gray-200 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-display text-xl font-extrabold uppercase">
-                          {s.shopName}
-                        </span>
-                        <span className="text-xs font-mono-num text-gray-400">
-                          /{s.showName}
-                        </span>
-                        {inactive && (
-                          <span className="inline-flex items-center gap-1 bg-amber-50 border border-amber-300 text-amber-800 px-2 py-0.5 text-[10px] font-bold uppercase">
-                            <AlertTriangle size={11} /> Inactive &gt; 60d
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-gray-600">
-                        {s.city}, {s.country} · Rate: <strong>{rate}%</strong> · Gross:{' '}
-                        <strong className="font-mono-num">{formatPrice(fin.grossSales)}</strong> ·
-                        Available Balance:{' '}
-                        <strong className="font-mono-num text-emerald-700">
-                          {formatPrice(fin.availableBalance)}
-                        </strong>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <select
-                        value={s.status}
-                        onChange={(e) =>
-                          updateSellerAdmin(s.id, {
-                            status: e.target.value as SellerStatus,
-                          })
-                        }
-                        className="border border-gray-300 px-2.5 py-1.5 bg-white font-semibold"
-                      >
-                        <option value="pending">Pending</option>
-                        <option value="active">Active</option>
-                        <option value="suspended">Suspended</option>
-                        <option value="rejected">Rejected</option>
-                      </select>
-
-                      <select
-                        value={s.tier}
-                        onChange={(e) => {
-                          const newTier = e.target.value as SellerTier;
-                          updateSellerAdmin(s.id, {
-                            tier: newTier,
-                            isGoldSeller: newTier === 'gold',
-                          });
-                        }}
-                        className="border border-gray-300 px-2.5 py-1.5 bg-white font-semibold"
-                      >
-                        <option value="standard">Standard Tier</option>
-                        <option value="seller">Seller Tier</option>
-                        <option value="gold">Gold Seller</option>
-                      </select>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPayoutTarget(s);
-                          setPayoutAmount(String(fin.availableBalance || ''));
-                        }}
-                        className="inline-flex items-center gap-1 bg-emerald-700 text-white px-3 py-1.5 font-bold uppercase cursor-pointer"
-                      >
-                        <DollarSign size={12} /> Payout
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => deleteSellerAdmin(s.id)}
-                        className="border border-red-200 text-red-600 px-3 py-1.5 font-bold uppercase cursor-pointer hover:bg-red-50"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
+        {tab === 'sellers' && <AdminSellerControlCenter onNotify={notify} />}
 
         {/* CUSTOMERS & INQUIRIES */}
         {tab === 'customers' && (
@@ -1468,10 +1305,10 @@ export const Admin: React.FC = () => {
               </div>
             </div>
 
-            <div className="grid md:grid-cols-3 gap-4">
+            <div className="grid md:grid-cols-4 gap-4">
               <div>
                 <label className="block text-xs font-bold uppercase mb-1">
-                  Standard Seller Commission (%)
+                  New Seller Commission (%)
                 </label>
                 <input
                   type="number"
@@ -1486,12 +1323,12 @@ export const Admin: React.FC = () => {
                       },
                     })
                   }
-                  className="w-full border border-gray-300 px-3 py-2 text-sm"
+                  className="w-full border border-gray-300 px-3 py-2 text-sm font-mono-num"
                 />
               </div>
               <div>
                 <label className="block text-xs font-bold uppercase mb-1">
-                  Verified Seller Commission (%)
+                  Standard Seller Commission (%)
                 </label>
                 <input
                   type="number"
@@ -1506,28 +1343,50 @@ export const Admin: React.FC = () => {
                       },
                     })
                   }
-                  className="w-full border border-gray-300 px-3 py-2 text-sm"
+                  className="w-full border border-gray-300 px-3 py-2 text-sm font-mono-num"
                 />
               </div>
               <div>
                 <label className="block text-xs font-bold uppercase mb-1">
-                  Gold Seller Commission (%)
+                  Gold Seller ({GOLD_COMMISSION_RANGE.min}%–{GOLD_COMMISSION_RANGE.max}%)
                 </label>
                 <input
                   type="number"
                   step="0.5"
+                  min={GOLD_COMMISSION_RANGE.min}
+                  max={GOLD_COMMISSION_RANGE.max}
                   value={settingsDraft.commissionRates.gold}
                   onChange={(e) =>
                     setSettingsDraft({
                       ...settingsDraft,
                       commissionRates: {
                         ...settingsDraft.commissionRates,
-                        gold: Number(e.target.value),
+                        gold: clampGoldCommissionRate(Number(e.target.value)),
                       },
                     })
                   }
-                  className="w-full border border-gray-300 px-3 py-2 text-sm"
+                  className="w-full border border-gray-300 px-3 py-2 text-sm font-mono-num"
                 />
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase mb-1">
+                  Seller Product Approval Policy
+                </label>
+                <select
+                  value={settingsDraft.productApprovalPolicy || 'admin_review'}
+                  onChange={(e) =>
+                    setSettingsDraft({
+                      ...settingsDraft,
+                      productApprovalPolicy: e.target.value as
+                        | 'admin_review'
+                        | 'auto_approve_active',
+                    })
+                  }
+                  className="w-full border border-gray-300 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="admin_review">Admin Review Required</option>
+                  <option value="auto_approve_active">Auto-Approve Active Sellers</option>
+                </select>
               </div>
             </div>
 
@@ -1839,12 +1698,13 @@ export const Admin: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    const xml = buildGoogleMerchantXmlFeed(products);
+                    const visibleProducts = products.filter((p) =>
+                      isProductPubliclyVisible(p, sellers)
+                    );
+                    const xml = buildGoogleMerchantXmlFeed(visibleProducts);
                     triggerTextDownload('wlordmarket-google-merchant.xml', xml);
                     notify(
-                      `Exported Google Merchant XML feed for ${
-                        products.filter((p) => p.status === 'active').length
-                      } active listings.`
+                      `Exported Google Merchant XML feed for ${visibleProducts.length} active approved listings.`
                     );
                   }}
                   className="inline-flex items-center gap-1.5 bg-[#0D0F12] hover:bg-[#1D4ED8] text-white px-4 py-2 text-xs font-bold uppercase tracking-wider cursor-pointer"

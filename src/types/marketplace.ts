@@ -39,6 +39,8 @@ export type PaymentStatus =
   | 'Payment Failed'
   | 'Refunded';
 
+export type ProductApprovalStatus = 'pending' | 'approved' | 'rejected';
+
 export interface Product {
   id: string;
   name: string;
@@ -49,16 +51,20 @@ export interface Product {
   subcategory?: string;
   price: number;
   salePrice?: number;
+  wholesalePrice?: number;
+  minOrderQty?: number;
   sizes?: string[];
   colors?: string[];
   material?: string;
   specifications?: string;
+  customizationOptions?: string;
   stock: number;
   sku?: string;
   sellerId: string;
   sellerOwnerUid: string;
   sellerName?: string;
   status: 'active' | 'draft' | 'archived';
+  approvalStatus?: ProductApprovalStatus;
   featured?: boolean;
   isTrending?: boolean;
   isNewArrival?: boolean;
@@ -150,6 +156,14 @@ export interface Seller {
   businessType?: string;
   country?: string;
   city?: string;
+  description?: string;
+  productCategories?: string[];
+  websiteUrl?: string;
+  businessExperience?: string;
+  logoUrl?: string;
+  minOrderQtyDefault?: number;
+  customManufacturingOffered?: boolean;
+  customizationCapabilities?: string;
   status: SellerStatus;
   tier: SellerTier;
   isGoldSeller: boolean;
@@ -170,6 +184,8 @@ export interface SellerPrivate {
   whatsapp?: string;
   contactNumber?: string;
   paymentDetails?: string;
+  businessDocumentUrl?: string;
+  businessDocumentNote?: string;
   updatedAt?: string;
 }
 
@@ -187,10 +203,12 @@ export interface SellerOrder {
   grossAmount: number;
   commissionRate: number;
   commissionAmount?: number;
+  refundAdjustment?: number;
   sellerEarnings: number;
   adminEarnings: number;
   orderStatus?: string;
   paymentStatus?: string;
+  sellerPreparationConfirmed?: boolean;
   createdAt: string;
   updatedAt?: string;
 }
@@ -203,9 +221,10 @@ export interface SellerPayout {
   amount: number;
   method: string;
   reference?: string;
-  status: 'Paid' | 'Reversed';
+  status: 'Pending' | 'Paid' | 'Reversed';
   note?: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface CustomerProfile {
@@ -302,6 +321,7 @@ export interface MarketplaceSettings {
   socialLinks?: SocialLinksConfig;
   aiSupport?: AiSupportConfig;
   messageTemplates?: MessageTemplatesConfig;
+  productApprovalPolicy?: 'admin_review' | 'auto_approve_active';
   payoneerWorkflowNote: string;
   updatedAt?: string;
 }
@@ -312,6 +332,9 @@ export interface Inquiry {
   id: string;
   type: 'contact' | 'newsletter' | 'wholesale' | 'support';
   customerUid?: string;
+  sellerId?: string;
+  sellerName?: string;
+  targetProductId?: string;
   name?: string;
   email: string;
   country?: string;
@@ -330,6 +353,18 @@ export interface Inquiry {
   repliedBy?: string;
   createdAt: string;
   updatedAt?: string;
+}
+
+export interface AdminAuditLog {
+  id: string;
+  action: string;
+  targetType: 'seller' | 'product' | 'payout' | 'order' | 'settings';
+  targetId: string;
+  targetLabel?: string;
+  details?: string;
+  actorUid: string;
+  actorEmail: string;
+  createdAt: string;
 }
 
 export interface SupportConversation {

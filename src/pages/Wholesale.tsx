@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   CheckCircle2,
   Factory,
@@ -30,8 +30,24 @@ const PRODUCT_TYPES = [
 ];
 
 export const Wholesale: React.FC = () => {
-  const { settings, submitInquiry } = useStore();
+  const { sellers, products, settings, submitInquiry } = useStore();
+  const [searchParams] = useSearchParams();
 
+  const paramSellerId = searchParams.get('seller') || '';
+  const paramProductId = searchParams.get('product') || '';
+
+  const activeWholesaleSellers = useMemo(
+    () =>
+      sellers.filter(
+        (s) =>
+          s.status === 'active' &&
+          (s.customManufacturingOffered ||
+            /manufacturer|wholesaler|sportswear/i.test(s.businessType || ''))
+      ),
+    [sellers]
+  );
+
+  const [selectedSellerId, setSelectedSellerId] = useState(paramSellerId);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [country, setCountry] = useState('United States');
@@ -48,6 +64,32 @@ export const Wholesale: React.FC = () => {
   const [error, setError] = useState('');
   const [showSizeGuide, setShowSizeGuide] = useState(false);
 
+  const targetedSeller = useMemo(
+    () => sellers.find((s) => s.id === selectedSellerId),
+    [sellers, selectedSellerId]
+  );
+  const targetedProduct = useMemo(
+    () => products.find((p) => p.id === paramProductId),
+    [products, paramProductId]
+  );
+
+  useEffect(() => {
+    if (paramSellerId) setSelectedSellerId(paramSellerId);
+    if (targetedProduct) {
+      setMessage((prev) =>
+        prev
+          ? prev
+          : `Requesting wholesale / custom manufacturing quote for: ${targetedProduct.name} (SKU: ${targetedProduct.sku || targetedProduct.id}).`
+      );
+      if (targetedProduct.minOrderQty && targetedProduct.minOrderQty > 1) {
+        setQuantity(`${targetedProduct.minOrderQty}+ units`);
+      }
+      if (targetedProduct.customizationOptions) {
+        setCustomizationDetails(targetedProduct.customizationOptions);
+      }
+    }
+  }, [paramSellerId, targetedProduct]);
+
   const effectiveCountry = country === 'Other' ? customCountry.trim() || 'Other' : country;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -57,6 +99,9 @@ export const Wholesale: React.FC = () => {
     try {
       await submitInquiry({
         type: 'wholesale',
+        sellerId: targetedSeller?.id || undefined,
+        sellerName: targetedSeller?.shopName || undefined,
+        targetProductId: targetedProduct?.id || undefined,
         name,
         email,
         country: effectiveCountry,
@@ -65,7 +110,7 @@ export const Wholesale: React.FC = () => {
         sizeRequirements,
         customizationDetails,
         consentMarketing,
-        subject: `Wholesale Quote: ${productType} (${quantity}) — ${effectiveCountry}`,
+        subject: `Wholesale Quote${targetedSeller ? ` [${targetedSeller.shopName}]` : ''}: ${productType} (${quantity}) — ${effectiveCountry}`,
         message,
       });
       setSubmitted(true);
@@ -79,7 +124,7 @@ export const Wholesale: React.FC = () => {
   };
 
   const whatsappText = encodeURIComponent(
-    `Hello W LORD MARKET Export Desk, I would like to discuss a wholesale/custom manufacturing inquiry for ${productType} (${quantity}) shipping to ${effectiveCountry}.`
+    `Hello W LORD MARKET Export Desk${targetedSeller ? ` (${targetedSeller.shopName})` : ''}, I would like to discuss a wholesale/custom manufacturing inquiry for ${productType} (${quantity}) shipping to ${effectiveCountry}.`
   );
 
   return (
@@ -211,6 +256,26 @@ export const Wholesale: React.FC = () => {
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider mb-1">
+                    Preferred Manufacturer / Seller Network
+                  </label>
+                  <select
+                    value={selectedSellerId}
+                    onChange={(e) => setSelectedSellerId(e.target.value)}
+                    className="w-full border border-gray-300 px-3.5 py-2.5 min-h-[44px] text-sm bg-white"
+                  >
+                    <option value="">W LORD MARKET Export Desk (Match Best Manufacturer)</option>
+                    {sellers
+                      .filter((s) => s.status === 'active')
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.shopName} ({s.city || 'Sialkot'}, {s.country || 'Pakistan'})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
                 <div className="grid sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-bold uppercase tracking-wider mb-1">
@@ -375,21 +440,43 @@ export const Wholesale: React.FC = () => {
           <div className="lg:col-span-5 space-y-6">
             <div className="bg-white border border-gray-200 p-6 space-y-4">
               <h3 className="font-display text-2xl font-extrabold uppercase tracking-tight">
-                Partner Divisions &amp; Contact
+                Verified Manufacturing Partners
               </h3>
               <ul className="space-y-3 text-xs text-gray-700">
-                <li className="border-b border-gray-100 pb-2.5">
-                  <strong className="text-[#0D0F12] block">Salman Sports SKT</strong>
-                  Sublimated football jerseys, basketball kits, club training tracksuits.
-                </li>
-                <li className="border-b border-gray-100 pb-2.5">
-                  <strong className="text-[#0D0F12] block">Salman FKT</strong>
-                  Leather jackets, bomber outerwear, heavyweight fleece hoodies.
-                </li>
-                <li>
-                  <strong className="text-[#0D0F12] block">Arslan Sports</strong>
-                  Custom team uniforms, shorts, caps, and gym activewear runs.
-                </li>
+                {activeWholesaleSellers.length > 0 ? (
+                  activeWholesaleSellers.slice(0, 6).map((s) => (
+                    <li key={s.id} className="border-b border-gray-100 pb-2.5 last:border-b-0 last:pb-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <strong className="text-[#0D0F12]">{s.shopName}</strong>
+                        <Link
+                          to={`/seller/${s.showName}`}
+                          className="text-[11px] font-bold text-[#1D4ED8] hover:underline"
+                        >
+                          Storefront →
+                        </Link>
+                      </div>
+                      <span className="text-gray-600 block">
+                        {s.businessType || 'Apparel Manufacturer'} · {s.city || 'Sialkot'}, {s.country || 'Pakistan'}
+                        {s.minOrderQtyDefault ? ` · MOQ ${s.minOrderQtyDefault}+` : ''}
+                      </span>
+                    </li>
+                  ))
+                ) : (
+                  <>
+                    <li className="border-b border-gray-100 pb-2.5">
+                      <strong className="text-[#0D0F12] block">Salman Sports SKT</strong>
+                      Sublimated football jerseys, basketball kits, club training tracksuits.
+                    </li>
+                    <li className="border-b border-gray-100 pb-2.5">
+                      <strong className="text-[#0D0F12] block">Salman FKT</strong>
+                      Leather jackets, bomber outerwear, heavyweight fleece hoodies.
+                    </li>
+                    <li>
+                      <strong className="text-[#0D0F12] block">Arslan Sports</strong>
+                      Custom team uniforms, shorts, caps, and gym activewear runs.
+                    </li>
+                  </>
+                )}
               </ul>
 
               <div className="pt-2 space-y-2 text-xs">

@@ -5,6 +5,7 @@ import { Heart, LogOut, Package, Save, User, ExternalLink } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { db } from '../services/firebase';
 import { signInWithGooglePopup, signOutAccount, sanitizeSafeUrl } from '../services/authUtils';
+import { isProductPubliclyVisible } from '../services/commissionUtils';
 import { CustomerProfile } from '../types/marketplace';
 import ProductCard from '../components/ProductCard';
 import SEO from '../components/SEO';
@@ -15,6 +16,7 @@ export const Account: React.FC = () => {
     authReady,
     orders,
     products,
+    sellers,
     wishlist,
     recentlyViewed,
     saveCustomerProfile,
@@ -55,18 +57,18 @@ export const Account: React.FC = () => {
   const wishlistProducts = useMemo(
     () =>
       wishlist
-        .map((id) => products.find((p) => p.id === id && p.status === 'active'))
+        .map((id) => products.find((p) => p.id === id && isProductPubliclyVisible(p, sellers)))
         .filter((p): p is NonNullable<typeof p> => Boolean(p)),
-    [wishlist, products]
+    [wishlist, products, sellers]
   );
 
   const recentlyViewedProducts = useMemo(
     () =>
       recentlyViewed
-        .map((id) => products.find((p) => p.id === id && p.status === 'active'))
+        .map((id) => products.find((p) => p.id === id && isProductPubliclyVisible(p, sellers)))
         .filter((p): p is NonNullable<typeof p> => Boolean(p))
         .slice(0, 8),
-    [recentlyViewed, products]
+    [recentlyViewed, products, sellers]
   );
 
   const handleSaveProfile = async (e: React.FormEvent) => {

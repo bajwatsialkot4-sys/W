@@ -1,4 +1,5 @@
 import { CATEGORIES, DEFAULT_MARKETPLACE_SETTINGS } from '../data/catalog';
+import { isProductPubliclyVisible } from './commissionUtils';
 import {
   MarketplaceSettings,
   OrderTracking,
@@ -69,9 +70,14 @@ export async function fetchAiServerStatus(): Promise<AiServerStatus> {
 export function selectGroundedCatalogProducts(
   userQuery: string,
   searchFn: (queryTerm: string, categoryFilter?: string) => Product[],
-  allProducts: Product[]
+  allProducts: Product[],
+  sellers?: Seller[]
 ): Product[] {
-  const active = allProducts.filter((p) => p.status === 'active');
+  const active = sellers
+    ? allProducts.filter((p) => isProductPubliclyVisible(p, sellers))
+    : allProducts.filter(
+        (p) => p.status === 'active' && p.approvalStatus !== 'pending' && p.approvalStatus !== 'rejected'
+      );
   const q = userQuery.trim().toLowerCase();
   const matched = q ? searchFn(q, 'all') : [];
 
@@ -131,7 +137,9 @@ export async function requestAiSupportReply(params: {
     ...(params.settings.aiSupport || {}),
   };
 
-  const activeProductsCount = params.allProducts.filter((p) => p.status === 'active').length;
+  const activeProductsCount = params.allProducts.filter((p) =>
+    isProductPubliclyVisible(p, params.sellers)
+  ).length;
   const activeSellers = params.sellers
     .filter((s) => s.status === 'active')
     .slice(0, 8)

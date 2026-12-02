@@ -1,5 +1,6 @@
-import { Product } from '../types/marketplace';
+import { Product, Seller } from '../types/marketplace';
 import { sanitizeSafeUrl } from './authUtils';
+import { isProductPubliclyVisible } from './commissionUtils';
 
 const UTM_SESSION_KEY = 'wlord_utm_attribution_v1';
 
@@ -159,8 +160,10 @@ function escapeXml(raw: string): string {
     .replace(/'/g, '&apos;');
 }
 
-export function buildGoogleMerchantXmlFeed(products: Product[]): string {
-  const active = products.filter((p) => p.status === 'active');
+export function buildGoogleMerchantXmlFeed(products: Product[], sellers?: Seller[]): string {
+  const active = sellers
+    ? products.filter((p) => isProductPubliclyVisible(p, sellers))
+    : products.filter((p) => p.status === 'active' && p.approvalStatus !== 'pending' && p.approvalStatus !== 'rejected');
   const itemsXml = active
     .map((p) => {
       const effectivePrice =

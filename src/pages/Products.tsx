@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Filter, Search as SearchIcon, X } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { CATEGORIES } from '../data/catalog';
+import { getSellerTierLabel, isProductPubliclyVisible } from '../services/commissionUtils';
 import ProductCard from '../components/ProductCard';
 import SEO from '../components/SEO';
 
@@ -19,10 +20,19 @@ export const Products: React.FC = () => {
   const [selectedSeller, setSelectedSeller] = useState(
     searchParams.get('seller') || 'all'
   );
+  const [selectedTier, setSelectedTier] = useState(
+    searchParams.get('tier') || 'all'
+  );
+  const [selectedCountry, setSelectedCountry] = useState(
+    searchParams.get('country') || 'all'
+  );
+  const [wholesaleOnly, setWholesaleOnly] = useState(
+    searchParams.get('wholesale') === '1'
+  );
   const [selectedSize, setSelectedSize] = useState('all');
   const [selectedColor, setSelectedColor] = useState('all');
   const [offerFilter, setOfferFilter] = useState(searchParams.get('offer') || 'all');
-  const [maxPrice, setMaxPrice] = useState<number>(250);
+  const [maxPrice, setMaxPrice] = useState<number>(500);
   const [minRating, setMinRating] = useState<number>(0);
   const [sortBy, setSortBy] = useState<string>(searchParams.get('sort') || 'newest');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
@@ -32,6 +42,9 @@ export const Products: React.FC = () => {
     setQueryTerm(searchParams.get('q') || '');
     setSelectedCategory(searchParams.get('category') || 'all');
     setSelectedSeller(searchParams.get('seller') || 'all');
+    setSelectedTier(searchParams.get('tier') || 'all');
+    setSelectedCountry(searchParams.get('country') || 'all');
+    setWholesaleOnly(searchParams.get('wholesale') === '1');
     setOfferFilter(searchParams.get('offer') || 'all');
     if (searchParams.get('sort')) {
       setSortBy(searchParams.get('sort') || 'newest');
@@ -39,17 +52,30 @@ export const Products: React.FC = () => {
     setCurrentPage(1);
   }, [searchParams]);
 
+  const publicProducts = useMemo(
+    () => products.filter((p) => isProductPubliclyVisible(p, sellers)),
+    [products, sellers]
+  );
+
   const availableSizes = useMemo(() => {
     const set = new Set<string>();
-    products.forEach((p) => p.sizes?.forEach((s) => set.add(s)));
+    publicProducts.forEach((p) => p.sizes?.forEach((s) => set.add(s)));
     return Array.from(set);
-  }, [products]);
+  }, [publicProducts]);
 
   const availableColors = useMemo(() => {
     const set = new Set<string>();
-    products.forEach((p) => p.colors?.forEach((c) => set.add(c)));
+    publicProducts.forEach((p) => p.colors?.forEach((c) => set.add(c)));
     return Array.from(set).slice(0, 16);
-  }, [products]);
+  }, [publicProducts]);
+
+  const availableCountries = useMemo(() => {
+    const set = new Set<string>();
+    sellers
+      .filter((s) => s.status === 'active')
+      .forEach((s) => set.add((s.country || 'Pakistan').trim()));
+    return Array.from(set).sort();
+  }, [sellers]);
 
   const filteredProducts = useMemo(() => {
     let list = searchProducts(queryTerm, selectedCategory);
@@ -61,6 +87,28 @@ export const Products: React.FC = () => {
     }
     if (selectedSeller !== 'all') {
       list = list.filter((p) => p.sellerId === selectedSeller);
+    }
+    if (selectedTier !== 'all') {
+      list = list.filter((p) => {
+        const s = sellers.find((item) => item.id === p.sellerId);
+        if (selectedTier === 'gold') return Boolean(s?.isGoldSeller || s?.tier === 'gold' || p.isGoldSeller);
+        if (selectedTier === 'seller') return s?.tier === 'seller' && !s.isGoldSeller;
+        return !s || (s.tier === 'standard' && !s.isGoldSeller);
+      });
+    }
+    if (selectedCountry !== 'all') {
+      list = list.filter((p) => {
+        const s = sellers.find((item) => item.id === p.sellerId);
+        return (s?.country || 'Pakistan').toLowerCase() === selectedCountry.toLowerCase();
+      });
+    }
+    if (wholesaleOnly) {
+      list = list.filter(
+        (p) =>
+          (typeof p.wholesalePrice === 'number' && p.wholesalePrice > 0) ||
+          (typeof p.minOrderQty === 'number' && p.minOrderQty > 1) ||
+          p.category === 'custom'
+      );
     }
     if (selectedSize !== 'all') {
       list = list.filter((p) => p.sizes?.includes(selectedSize));
@@ -96,6 +144,10 @@ export const Products: React.FC = () => {
     selectedCategory,
     offerFilter,
     selectedSeller,
+    selectedTier,
+    selectedCountry,
+    wholesaleOnly,
+    sellers,
     selectedSize,
     selectedColor,
     maxPrice,
@@ -112,7 +164,20 @@ export const Products: React.FC = () => {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [queryTerm, selectedCategory, offerFilter, selectedSeller, selectedSize, selectedColor, maxPrice, minRating, sortBy]);
+  }, [
+    queryTerm,
+    selectedCategory,
+    offerFilter,
+    selectedSeller,
+    selectedTier,
+    selectedCountry,
+    wholesaleOnly,
+    selectedSize,
+    selectedColor,
+    maxPrice,
+    minRating,
+    sortBy,
+  ]);
 
   const handlePageChange = (page: number) => {
     const target = Math.max(1, Math.min(totalPages, page));
@@ -125,9 +190,12 @@ export const Products: React.FC = () => {
     setSelectedCategory('all');
     setOfferFilter('all');
     setSelectedSeller('all');
+    setSelectedTier('all');
+    setSelectedCountry('all');
+    setWholesaleOnly(false);
     setSelectedSize('all');
     setSelectedColor('all');
-    setMaxPrice(250);
+    setMaxPrice(500);
     setMinRating(0);
     setSortBy('newest');
     setCurrentPage(1);
@@ -160,12 +228,14 @@ export const Products: React.FC = () => {
             <h1 className="font-display text-3xl sm:text-4xl font-extrabold uppercase tracking-tight">
               {offerFilter === 'sale'
                 ? 'Special Offers'
+                : wholesaleOnly
+                ? 'Wholesale & Bulk Catalog'
                 : selectedCategory === 'all'
                 ? t.navShop
                 : activeCategoryObj?.label || t.navShop}
             </h1>
             <p className="text-xs text-gray-500 mt-1">
-              {filteredProducts.length} active factory-direct items available · Priced in USD
+              {filteredProducts.length} verified factory-direct items available · Priced in USD
             </p>
           </div>
 
@@ -180,7 +250,7 @@ export const Products: React.FC = () => {
                 value={queryTerm}
                 onChange={(e) => setQueryTerm(e.target.value)}
                 placeholder={t.searchPlaceholder}
-                className="pl-9 pr-3 py-2 border border-gray-300 text-sm bg-white w-full sm:w-64 focus:outline-none focus:border-[#0D0F12]"
+                className="pl-9 pr-3 py-2.5 min-h-[44px] border border-gray-300 text-sm bg-white w-full sm:w-64 focus:outline-none focus:border-[#0D0F12]"
               />
             </div>
 
@@ -188,7 +258,7 @@ export const Products: React.FC = () => {
               aria-label={t.sortBy}
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
-              className="border border-gray-300 px-3 py-2 text-xs font-semibold uppercase tracking-wider bg-white focus:outline-none"
+              className="border border-gray-300 px-3 py-2.5 min-h-[44px] text-xs font-semibold uppercase tracking-wider bg-white focus:outline-none"
             >
               <option value="newest">{t.sortNewest}</option>
               <option value="price-asc">{t.sortPriceAsc}</option>
@@ -199,7 +269,7 @@ export const Products: React.FC = () => {
             <button
               type="button"
               onClick={() => setMobileFiltersOpen(!mobileFiltersOpen)}
-              className="lg:hidden inline-flex items-center gap-1.5 border border-[#0D0F12] px-3 py-2 text-xs font-bold uppercase tracking-wider bg-white"
+              className="lg:hidden inline-flex items-center gap-1.5 border border-[#0D0F12] px-3 py-2.5 min-h-[44px] text-xs font-bold uppercase tracking-wider bg-white"
             >
               <Filter size={14} />
               <span>{t.filters}</span>
@@ -210,7 +280,7 @@ export const Products: React.FC = () => {
         <div className="grid lg:grid-cols-12 gap-6 items-start">
           {/* Sidebar Filters */}
           <aside
-            className={`lg:col-span-3 bg-white border border-gray-200 p-5 space-y-6 ${
+            className={`lg:col-span-3 bg-white border border-gray-200 p-5 space-y-5 ${
               mobileFiltersOpen ? 'block' : 'hidden lg:block'
             }`}
           >
@@ -227,6 +297,16 @@ export const Products: React.FC = () => {
                 <span>{t.clearFilters}</span>
               </button>
             </div>
+
+            <label className="flex items-center gap-2.5 border border-gray-200 bg-[#F8F9FA] p-3 text-xs font-bold uppercase tracking-wider cursor-pointer">
+              <input
+                type="checkbox"
+                checked={wholesaleOnly}
+                onChange={(e) => setWholesaleOnly(e.target.checked)}
+                className="accent-[#1D4ED8] w-4 h-4"
+              />
+              <span>Wholesale / Bulk Pricing Only</span>
+            </label>
 
             <div>
               <h2 className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">
@@ -268,7 +348,7 @@ export const Products: React.FC = () => {
               <input
                 type="range"
                 min={20}
-                max={250}
+                max={500}
                 step={5}
                 value={maxPrice}
                 onChange={(e) => setMaxPrice(Number(e.target.value))}
@@ -283,17 +363,53 @@ export const Products: React.FC = () => {
               <select
                 value={selectedSeller}
                 onChange={(e) => setSelectedSeller(e.target.value)}
-                className="w-full border border-gray-300 px-2.5 py-2 text-xs bg-white"
+                className="w-full border border-gray-300 px-2.5 py-2.5 min-h-[40px] text-xs bg-white"
               >
                 <option value="all">All Verified Sellers</option>
                 {sellers
                   .filter((s) => s.status === 'active')
                   .map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.shopName}
+                      {s.shopName} ({getSellerTierLabel(s.tier)})
                     </option>
                   ))}
               </select>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-4">
+              <div>
+                <h2 className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">
+                  Seller Tier
+                </h2>
+                <select
+                  value={selectedTier}
+                  onChange={(e) => setSelectedTier(e.target.value)}
+                  className="w-full border border-gray-300 px-2.5 py-2.5 min-h-[40px] text-xs bg-white"
+                >
+                  <option value="all">All Seller Tiers</option>
+                  <option value="gold">Gold Seller Only</option>
+                  <option value="seller">Standard Seller</option>
+                  <option value="standard">New Seller</option>
+                </select>
+              </div>
+
+              <div>
+                <h2 className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">
+                  Supplier Country
+                </h2>
+                <select
+                  value={selectedCountry}
+                  onChange={(e) => setSelectedCountry(e.target.value)}
+                  className="w-full border border-gray-300 px-2.5 py-2.5 min-h-[40px] text-xs bg-white"
+                >
+                  <option value="all">All Countries</option>
+                  {availableCountries.map((cnt) => (
+                    <option key={cnt} value={cnt}>
+                      {cnt}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <div>
@@ -303,7 +419,7 @@ export const Products: React.FC = () => {
               <select
                 value={selectedSize}
                 onChange={(e) => setSelectedSize(e.target.value)}
-                className="w-full border border-gray-300 px-2.5 py-2 text-xs bg-white"
+                className="w-full border border-gray-300 px-2.5 py-2.5 min-h-[40px] text-xs bg-white"
               >
                 <option value="all">All Sizes</option>
                 {availableSizes.map((sz) => (
@@ -321,7 +437,7 @@ export const Products: React.FC = () => {
               <select
                 value={selectedColor}
                 onChange={(e) => setSelectedColor(e.target.value)}
-                className="w-full border border-gray-300 px-2.5 py-2 text-xs bg-white"
+                className="w-full border border-gray-300 px-2.5 py-2.5 min-h-[40px] text-xs bg-white"
               >
                 <option value="all">All Colors</option>
                 {availableColors.map((col) => (
@@ -339,7 +455,7 @@ export const Products: React.FC = () => {
               <select
                 value={minRating}
                 onChange={(e) => setMinRating(Number(e.target.value))}
-                className="w-full border border-gray-300 px-2.5 py-2 text-xs bg-white"
+                className="w-full border border-gray-300 px-2.5 py-2.5 min-h-[40px] text-xs bg-white"
               >
                 <option value={0}>Any Rating</option>
                 <option value={4}>4.0+ Stars</option>

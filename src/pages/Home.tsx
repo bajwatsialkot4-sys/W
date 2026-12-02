@@ -10,12 +10,13 @@ import {
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { CATEGORIES, STUDIO_MEDIA } from '../data/catalog';
+import { isProductPubliclyVisible } from '../services/commissionUtils';
 import ProductCard from '../components/ProductCard';
 import ProductImage from '../components/ProductImage';
 import SEO from '../components/SEO';
 
 export const Home: React.FC = () => {
-  const { products, settings, recentlyViewed, formatPrice, t } = useStore();
+  const { products, sellers, settings, recentlyViewed, formatPrice, t } = useStore();
 
   const sec = useMemo(
     () => ({
@@ -35,8 +36,8 @@ export const Home: React.FC = () => {
   );
 
   const activeProducts = useMemo(
-    () => products.filter((p) => p.status === 'active'),
-    [products]
+    () => products.filter((p) => isProductPubliclyVisible(p, sellers)),
+    [products, sellers]
   );
 
   const featuredProducts = useMemo(

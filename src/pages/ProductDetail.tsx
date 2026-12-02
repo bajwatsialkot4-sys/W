@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { signInWithGooglePopup } from '../services/authUtils';
+import { getSellerTierLabel, isProductPubliclyVisible } from '../services/commissionUtils';
 import {
   APPAREL_SIZE_CHART,
   FOOTWEAR_SIZE_CHART,
@@ -33,6 +34,7 @@ export const ProductDetail: React.FC = () => {
     sellers,
     reviews,
     user,
+    isAdmin,
     settings,
     recentlyViewed,
     formatPrice,
@@ -91,6 +93,11 @@ export const ProductDetail: React.FC = () => {
     [sellers, product]
   );
 
+  const isPublic = product ? isProductPubliclyVisible(product, sellers) : false;
+  const canPreviewUnapproved = Boolean(
+    product && (isPublic || isAdmin || (user && user.uid === product.sellerOwnerUid))
+  );
+
   const productReviews = useMemo(
     () => reviews.filter((r) => r.productId === product?.id),
     [reviews, product]
@@ -102,29 +109,31 @@ export const ProductDetail: React.FC = () => {
       .filter(
         (p) =>
           p.id !== product.id &&
-          p.status === 'active' &&
+          isProductPubliclyVisible(p, sellers) &&
           p.category === product.category
       )
       .slice(0, 4);
-  }, [products, product]);
+  }, [products, sellers, product]);
 
   const recentOtherProducts = useMemo(() => {
     if (!product) return [];
     return recentlyViewed
       .filter((rid) => rid !== product.id)
-      .map((rid) => products.find((p) => p.id === rid && p.status === 'active'))
+      .map((rid) => products.find((p) => p.id === rid && isProductPubliclyVisible(p, sellers)))
       .filter((p): p is NonNullable<typeof p> => Boolean(p))
       .slice(0, 4);
-  }, [recentlyViewed, products, product]);
+  }, [recentlyViewed, products, sellers, product]);
 
-  if (!product) {
+  if (!product || !canPreviewUnapproved) {
     return (
       <div className="max-w-4xl mx-auto px-4 py-20 text-center">
         <h1 className="font-display text-3xl font-extrabold uppercase mb-3">
-          Product Not Found
+          {!product ? 'Product Not Found' : 'Product Unavailable'}
         </h1>
         <p className="text-sm text-gray-500 mb-6">
-          This listing may have been archived or removed.
+          {!product
+            ? 'This listing may have been archived or removed.'
+            : 'This listing is currently pending Admin review or belongs to an inactive storefront.'}
         </p>
         <Link
           to="/products"
@@ -238,6 +247,12 @@ export const ProductDetail: React.FC = () => {
       />
 
       <div className="max-w-7xl mx-auto">
+        {!isPublic && (
+          <div className="mb-5 bg-amber-50 border border-amber-300 px-4 py-3 text-xs text-amber-950 font-semibold">
+            Private Preview Only: Status is <strong className="uppercase">{product.status}</strong> / Approval:{' '}
+            <strong className="uppercase">{product.approvalStatus || 'approved'}</strong>. Public buyers cannot view or purchase this item until approved and store status is Active.
+          </div>
+        )}
         <div className="mb-6">
           <Link
             to="/products"
@@ -567,7 +582,7 @@ export const ProductDetail: React.FC = () => {
 
             {/* Seller & Spec Meta */}
             <div className="bg-[#F8F9FA] border border-gray-200 p-5 space-y-3 text-xs">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 font-bold text-[#0D0F12]">
                   <Store size={15} className="text-[#1D4ED8]" />
                   <span>
@@ -584,12 +599,23 @@ export const ProductDetail: React.FC = () => {
                     )}
                   </span>
                 </div>
-                {productSeller?.isGoldSeller && (
+                {productSeller?.isGoldSeller ? (
                   <span className="text-[10px] font-bold uppercase tracking-wider text-[#B45309]">
-                    Gold Tier
+                    Gold Seller
                   </span>
-                )}
+                ) : productSeller ? (
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-gray-600">
+                    {getSellerTierLabel(productSeller.tier)}
+                  </span>
+                ) : null}
               </div>
+
+              {productSeller && (
+                <div className="text-[11px] text-gray-600">
+                  {productSeller.businessType || 'Apparel Manufacturer'} ·{' '}
+                  {productSeller.city || 'Sialkot'}, {productSeller.country || 'Pakistan'}
+                </div>
+              )}
 
               {product.material && (
                 <div>
@@ -605,6 +631,42 @@ export const ProductDetail: React.FC = () => {
                 </div>
               )}
 
+              {(product.wholesalePrice ||
+                (product.minOrderQty && product.minOrderQty > 1) ||
+                product.customizationOptions ||
+                productSeller?.customManufacturingOffered) && (
+                <div className="border border-blue-200 bg-white p-3.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold uppercase tracking-wider text-[#1D4ED8]">
+                      Wholesale &amp; Custom Production
+                    </span>
+                    {typeof product.wholesalePrice === 'number' && product.wholesalePrice > 0 && (
+                      <span className="font-mono-num font-bold text-[#0D0F12]">
+                        Bulk Unit: {formatPrice(product.wholesalePrice)}
+                      </span>
+                    )}
+                  </div>
+                  {(product.minOrderQty || productSeller?.minOrderQtyDefault) && (
+                    <div className="text-[11px] text-gray-700 font-mono-num">
+                      MOQ: {product.minOrderQty || productSeller?.minOrderQtyDefault}+ units
+                    </div>
+                  )}
+                  {(product.customizationOptions || productSeller?.customizationCapabilities) && (
+                    <div className="text-[11px] text-gray-700">
+                      Customization: {product.customizationOptions || productSeller?.customizationCapabilities}
+                    </div>
+                  )}
+                  <div className="pt-1">
+                    <Link
+                      to={`/wholesale?seller=${encodeURIComponent(product.sellerId)}&product=${encodeURIComponent(product.id)}`}
+                      className="inline-block bg-[#0D0F12] hover:bg-[#1D4ED8] text-white px-4 py-2 text-[11px] font-bold uppercase tracking-widest transition-colors"
+                    >
+                      Request Wholesale / Custom Quote →
+                    </Link>
+                  </div>
+                </div>
+              )}
+
               <div className="pt-2 border-t border-gray-200 flex items-start gap-2 text-gray-600">
                 <Truck size={14} className="text-[#1D4ED8] shrink-0 mt-0.5" />
                 <span>
@@ -616,7 +678,10 @@ export const ProductDetail: React.FC = () => {
                 <Globe size={14} className="text-[#1D4ED8] shrink-0 mt-0.5" />
                 <span>
                   Shipping Destinations: {INTERNATIONAL_DESTINATIONS.slice(0, 8).join(', ')}, and worldwide.{' '}
-                  <Link to="/wholesale" className="text-[#1D4ED8] underline font-semibold">
+                  <Link
+                    to={`/wholesale?seller=${encodeURIComponent(product.sellerId)}&product=${encodeURIComponent(product.id)}`}
+                    className="text-[#1D4ED8] underline font-semibold"
+                  >
                     Need bulk/custom pricing?
                   </Link>
                 </span>

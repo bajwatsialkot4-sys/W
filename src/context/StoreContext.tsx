@@ -23,6 +23,7 @@ import {
   limit,
 } from 'firebase/firestore';
 import {
+  AdminAuditLog,
   AnalyticsEvent,
   AnalyticsEventType,
   CartItem,
@@ -38,6 +39,7 @@ import {
   OrderTracking,
   PaymentStatus,
   Product,
+  ProductApprovalStatus,
   Review,
   Seller,
   SellerOrder,
@@ -63,6 +65,13 @@ import {
   sanitizeShowName,
   sha256Hex,
 } from '../services/authUtils';
+import {
+  calculateOrderCommissionBreakdown,
+  getEffectiveCommissionRate,
+  isProductPubliclyVisible,
+  SellerFinancialSummary,
+  summarizeSellerFinancials,
+} from '../services/commissionUtils';
 import { dispatchOrderNotifications } from '../services/notifications';
 import { captureUtmParams, trackGa4Event } from '../services/marketingUtils';
 import {
@@ -154,6 +163,28 @@ export interface CheckoutInput {
   postalCode: string;
 }
 
+export interface RegisterSellerInput {
+  shopName: string;
+  showName: string;
+  fullName: string;
+  businessType: string;
+  country: string;
+  city: string;
+  description?: string;
+  productCategories?: string[];
+  websiteUrl?: string;
+  businessExperience?: string;
+  logoUrl?: string;
+  minOrderQtyDefault?: number;
+  customManufacturingOffered?: boolean;
+  customizationCapabilities?: string;
+  whatsapp: string;
+  contactNumber: string;
+  paymentDetails: string;
+  businessDocumentUrl?: string;
+  businessDocumentNote?: string;
+}
+
 export interface StoreContextValue {
   user: User | null;
   authReady: boolean;
@@ -164,6 +195,7 @@ export interface StoreContextValue {
   orders: Order[];
   sellerOrders: SellerOrder[];
   sellerPayouts: SellerPayout[];
+  adminAuditLogs: AdminAuditLog[];
   customers: CustomerProfile[];
   inquiries: Inquiry[];
   supportConversations: SupportConversation[];
@@ -204,14 +236,7 @@ export interface StoreContextValue {
   clearCart: () => void;
   searchProducts: (queryTerm: string, categoryFilter?: string) => Product[];
   getCommissionRateForSeller: (sellerId: string) => number;
-  getSellerFinancials: (sellerId: string) => {
-    grossSales: number;
-    sellerEarnings: number;
-    adminCommission: number;
-    paidOut: number;
-    availableBalance: number;
-    ordersCount: number;
-  };
+  getSellerFinancials: (sellerId: string) => SellerFinancialSummary;
   placeOrder: (
     input: CheckoutInput
   ) => Promise<{ order: Order; whatsappShareUrl?: string }>;
@@ -235,26 +260,22 @@ export interface StoreContextValue {
     path: string,
     productIdOrMeta?: string | { productId?: string; orderId?: string; value?: number }
   ) => Promise<void>;
-  registerSeller: (payload: {
-    shopName: string;
-    showName: string;
-    fullName: string;
-    businessType: string;
-    country: string;
-    city: string;
-    whatsapp: string;
-    contactNumber: string;
-    paymentDetails: string;
-  }) => Promise<Seller>;
+  registerSeller: (payload: RegisterSellerInput) => Promise<Seller>;
   getSellerPrivateContact: (sellerId: string) => Promise<SellerPrivate | null>;
   updateSellerProfile: (
     sellerId: string,
     publicUpdates: Partial<Seller>,
     privateUpdates?: Partial<SellerPrivate>
   ) => Promise<void>;
+  touchSellerLastActive: (sellerId: string) => Promise<void>;
   addOrUpdateProduct: (
     payload: Omit<Product, 'id' | 'createdAt'> & { id?: string }
   ) => Promise<Product>;
+  approveOrRejectProductAdmin: (
+    productId: string,
+    approvalStatus: ProductApprovalStatus,
+    options?: { featured?: boolean; isGoldSeller?: boolean }
+  ) => Promise<void>;
   deleteProduct: (productId: string) => Promise<void>;
   seedCatalogToCloud: () => Promise<number>;
   updateOrderAdmin: (
@@ -273,10 +294,22 @@ export interface StoreContextValue {
     method: string;
     reference?: string;
     note?: string;
+    status?: 'Pending' | 'Paid';
   }) => Promise<void>;
+  updateSellerPayoutStatusAdmin: (
+    payoutId: string,
+    status: 'Pending' | 'Paid' | 'Reversed',
+    reference?: string,
+    note?: string
+  ) => Promise<void>;
   updateSellerOrderStatus: (
     sellerOrderId: string,
-    orderStatus: OrderStatus
+    orderStatus: OrderStatus,
+    options?: { sellerPreparationConfirmed?: boolean }
+  ) => Promise<void>;
+  updateSellerOrderFinancialAdmin: (
+    sellerOrderId: string,
+    refundAdjustment: number
   ) => Promise<void>;
   updateMarketplaceSettings: (
     updates: Partial<MarketplaceSettings>
@@ -318,6 +351,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [orders, setOrders] = useState<Order[]>([]);
   const [sellerOrders, setSellerOrders] = useState<SellerOrder[]>([]);
   const [sellerPayouts, setSellerPayouts] = useState<SellerPayout[]>([]);
+  const [adminAuditLogs, setAdminAuditLogs] = useState<AdminAuditLog[]>([]);
   const [customers, setCustomers] = useState<CustomerProfile[]>([]);
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
   const [supportConversations, setSupportConversations] = useState<SupportConversation[]>([]);
@@ -502,6 +536,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setOrders([]);
       setSellerOrders([]);
       setSellerPayouts([]);
+      setAdminAuditLogs([]);
       setCustomers([]);
       setInquiries([]);
       setSupportConversations([]);
@@ -537,6 +572,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             setSellerPayouts(snap.docs.map((d) => ({ ...d.data(), id: d.id } as SellerPayout)));
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'sellerPayouts', true)
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'adminAuditLogs'), orderBy('createdAt', 'desc'), limit(200)),
+          (snap) => {
+            setAdminAuditLogs(snap.docs.map((d) => ({ ...d.data(), id: d.id } as AdminAuditLog)));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'adminAuditLogs', true)
         )
       );
       unsubs.push(
@@ -578,6 +622,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         )
       );
     } else {
+      setAdminAuditLogs([]);
       // Customer's private orders
       unsubs.push(
         onSnapshot(
@@ -908,7 +953,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const cat = categoryFilter.trim().toLowerCase();
       const rawQuery = queryTerm.trim().toLowerCase();
 
-      const activeProducts = products.filter((p) => p.status === 'active');
+      const activeProducts = products.filter((p) => isProductPubliclyVisible(p, sellers));
 
       let pool = activeProducts;
       if (cat && cat !== 'all') {
@@ -929,13 +974,27 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         .filter(Boolean);
 
       return pool.filter((p) => {
+        const sellerMeta = sellers.find((s) => s.id === p.sellerId);
+        const wholesaleHint =
+          (p.wholesalePrice && p.wholesalePrice > 0) ||
+          (p.minOrderQty && p.minOrderQty > 1) ||
+          p.category === 'custom'
+            ? 'wholesale bulk moq manufacturer'
+            : '';
         const haystack = [
           p.name,
           p.category,
           p.subcategory || '',
           p.description || '',
           p.material || '',
+          p.specifications || '',
+          p.customizationOptions || '',
           p.sellerName || '',
+          sellerMeta?.shopName || '',
+          sellerMeta?.businessType || '',
+          sellerMeta?.country || '',
+          sellerMeta?.city || '',
+          wholesaleHint,
           p.sku || '',
           ...(p.tags || []),
         ]
@@ -984,45 +1043,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         });
       });
     },
-    [products]
+    [products, sellers]
   );
 
   const getCommissionRateForSeller = useCallback(
     (sellerId: string): number => {
       const seller = sellers.find((s) => s.id === sellerId);
-      if (!seller) return settings.commissionRates.standard;
-      if (typeof seller.customCommissionRate === 'number' && seller.customCommissionRate >= 0) {
-        return seller.customCommissionRate;
-      }
-      if (seller.isGoldSeller || seller.tier === 'gold') {
-        return settings.commissionRates.gold;
-      }
-      if (seller.tier === 'seller') {
-        return settings.commissionRates.seller;
-      }
-      return settings.commissionRates.standard;
+      return getEffectiveCommissionRate(seller, settings.commissionRates);
     },
     [sellers, settings.commissionRates]
   );
 
   const getSellerFinancials = useCallback(
-    (sellerId: string) => {
-      const matchingOrders = sellerOrders.filter((so) => so.sellerId === sellerId);
-      const validOrders = matchingOrders.filter((so) => so.orderStatus !== 'Cancelled');
-      const grossSales = validOrders.reduce((acc, o) => acc + (o.grossAmount || 0), 0);
-      const sellerEarnings = validOrders.reduce((acc, o) => acc + (o.sellerEarnings || 0), 0);
-      const adminCommission = validOrders.reduce((acc, o) => acc + (o.adminEarnings || 0), 0);
-      const paidOut = sellerPayouts
-        .filter((p) => p.sellerId === sellerId && p.status === 'Paid')
-        .reduce((acc, p) => acc + (p.amount || 0), 0);
-      return {
-        grossSales,
-        sellerEarnings,
-        adminCommission,
-        paidOut,
-        availableBalance: Math.max(0, Number((sellerEarnings - paidOut).toFixed(2))),
-        ordersCount: validOrders.length,
-      };
+    (sellerId: string): SellerFinancialSummary => {
+      return summarizeSellerFinancials(sellerId, sellerOrders, sellerPayouts);
     },
     [sellerOrders, sellerPayouts]
   );
@@ -1134,8 +1168,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               .toFixed(2)
           );
           const rate = getCommissionRateForSeller(sellerId);
-          const adminEarnings = Number(((grossAmount * rate) / 100).toFixed(2));
-          const sellerEarnings = Number((grossAmount - adminEarnings).toFixed(2));
+          const breakdown = calculateOrderCommissionBreakdown({
+            grossSale: grossAmount,
+            commissionRate: rate,
+            refundAdjustment: 0,
+          });
           const sellerOwnerUid = bucketItems[0]?.sellerOwnerUid || 'wlord-official';
 
           const sellerOrderDoc: SellerOrder = {
@@ -1148,13 +1185,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             shippingCountry: orderDoc.country,
             shippingCity: orderDoc.city,
             items: bucketItems,
-            grossAmount,
-            commissionRate: rate,
-            commissionAmount: adminEarnings,
-            sellerEarnings,
-            adminEarnings,
+            grossAmount: breakdown.grossSale,
+            commissionRate: breakdown.commissionRate,
+            commissionAmount: breakdown.marketplaceCommission,
+            refundAdjustment: 0,
+            sellerEarnings: breakdown.netSellerEarnings,
+            adminEarnings: breakdown.netAdminEarnings,
             orderStatus: 'Order Received',
             paymentStatus: 'Awaiting Review',
+            sellerPreparationConfirmed: false,
             createdAt: now,
             updatedAt: now,
           };
@@ -1265,6 +1304,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       id,
       type: data.type,
       ...(verifiedUid ? { customerUid: verifiedUid } : {}),
+      ...(data.sellerId ? { sellerId: sanitizeId(data.sellerId) } : {}),
+      ...(data.sellerName ? { sellerName: data.sellerName.trim().slice(0, 120) } : {}),
+      ...(data.targetProductId ? { targetProductId: sanitizeId(data.targetProductId) } : {}),
       email: data.email.trim().slice(0, 160),
       ...(data.name ? { name: data.name.trim().slice(0, 120) } : {}),
       ...(data.country ? { country: data.country.trim().slice(0, 80) } : {}),
@@ -1293,18 +1335,32 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [user]);
 
+  const logAdminAction = useCallback(
+    async (payload: Omit<AdminAuditLog, 'id' | 'actorUid' | 'actorEmail' | 'createdAt'>) => {
+      if (!isAdmin || !user) return;
+      const id = createClientUuid('log');
+      const entry: AdminAuditLog = {
+        id,
+        action: payload.action.trim().slice(0, 120),
+        targetType: payload.targetType,
+        targetId: payload.targetId.trim().slice(0, 128),
+        ...(payload.targetLabel ? { targetLabel: payload.targetLabel.trim().slice(0, 160) } : {}),
+        ...(payload.details ? { details: payload.details.trim().slice(0, 1000) } : {}),
+        actorUid: user.uid,
+        actorEmail: (user.email || 'ukusa2439@gmail.com').slice(0, 160),
+        createdAt: new Date().toISOString(),
+      };
+      try {
+        await setDoc(doc(db, 'adminAuditLogs', id), entry);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `adminAuditLogs/${id}`, true);
+      }
+    },
+    [isAdmin, user]
+  );
+
   const registerSeller = useCallback(
-    async (payload: {
-      shopName: string;
-      showName: string;
-      fullName: string;
-      businessType: string;
-      country: string;
-      city: string;
-      whatsapp: string;
-      contactNumber: string;
-      paymentDetails: string;
-    }): Promise<Seller> => {
+    async (payload: RegisterSellerInput): Promise<Seller> => {
       if (!user || !user.emailVerified) {
         throw new Error('Please sign in with Google to register a seller store.');
       }
@@ -1314,6 +1370,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       const sellerId = sanitizeId(cleanShowName) || createClientUuid('sel');
       const now = new Date().toISOString();
+      const safeWebsite = payload.websiteUrl ? sanitizeSafeUrl(payload.websiteUrl, false) : '';
+      const safeLogo = payload.logoUrl ? sanitizeSafeUrl(payload.logoUrl, false) : '';
+      const safeDocUrl = payload.businessDocumentUrl
+        ? sanitizeSafeUrl(payload.businessDocumentUrl, false)
+        : '';
 
       const publicDoc: Seller = {
         id: sellerId,
@@ -1324,6 +1385,26 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         businessType: payload.businessType.trim().slice(0, 64),
         country: payload.country.trim().slice(0, 80),
         city: payload.city.trim().slice(0, 80),
+        ...(payload.description?.trim()
+          ? { description: payload.description.trim().slice(0, 2000) }
+          : {}),
+        ...(Array.isArray(payload.productCategories) && payload.productCategories.length > 0
+          ? { productCategories: payload.productCategories.slice(0, 20) }
+          : {}),
+        ...(safeWebsite ? { websiteUrl: safeWebsite.slice(0, 300) } : {}),
+        ...(payload.businessExperience?.trim()
+          ? { businessExperience: payload.businessExperience.trim().slice(0, 200) }
+          : {}),
+        ...(safeLogo ? { logoUrl: safeLogo.slice(0, 1000) } : {}),
+        ...(typeof payload.minOrderQtyDefault === 'number' && payload.minOrderQtyDefault >= 1
+          ? { minOrderQtyDefault: Math.floor(payload.minOrderQtyDefault) }
+          : {}),
+        ...(typeof payload.customManufacturingOffered === 'boolean'
+          ? { customManufacturingOffered: payload.customManufacturingOffered }
+          : {}),
+        ...(payload.customizationCapabilities?.trim()
+          ? { customizationCapabilities: payload.customizationCapabilities.trim().slice(0, 1000) }
+          : {}),
         status: 'pending',
         tier: 'standard',
         isGoldSeller: false,
@@ -1343,6 +1424,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         whatsapp: payload.whatsapp.trim().slice(0, 40),
         contactNumber: payload.contactNumber.trim().slice(0, 40),
         paymentDetails: payload.paymentDetails.trim().slice(0, 500),
+        ...(safeDocUrl ? { businessDocumentUrl: safeDocUrl.slice(0, 1000) } : {}),
+        ...(payload.businessDocumentNote?.trim()
+          ? { businessDocumentNote: payload.businessDocumentNote.trim().slice(0, 500) }
+          : {}),
         updatedAt: now,
       };
 
@@ -1377,22 +1462,50 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       privateUpdates?: Partial<SellerPrivate>
     ) => {
       const now = new Date().toISOString();
+      const safePublic: Partial<Seller> = { ...publicUpdates };
+      if (typeof safePublic.websiteUrl === 'string') {
+        safePublic.websiteUrl = safePublic.websiteUrl.trim()
+          ? sanitizeSafeUrl(safePublic.websiteUrl, false).slice(0, 300)
+          : '';
+      }
+      if (typeof safePublic.logoUrl === 'string') {
+        safePublic.logoUrl = safePublic.logoUrl.trim()
+          ? sanitizeSafeUrl(safePublic.logoUrl, false).slice(0, 1000)
+          : '';
+      }
+      // Prevent self-escalation of restricted seller fields
+      delete safePublic.status;
+      delete safePublic.tier;
+      delete safePublic.isGoldSeller;
+      delete safePublic.customCommissionRate;
+      delete safePublic.allowCustomerEmailView;
+      delete safePublic.rank;
+
+      const safePrivate: Partial<SellerPrivate> | undefined = privateUpdates
+        ? { ...privateUpdates }
+        : undefined;
+      if (safePrivate && typeof safePrivate.businessDocumentUrl === 'string') {
+        safePrivate.businessDocumentUrl = safePrivate.businessDocumentUrl.trim()
+          ? sanitizeSafeUrl(safePrivate.businessDocumentUrl, false).slice(0, 1000)
+          : '';
+      }
+
       try {
-        if (Object.keys(publicUpdates).length > 0) {
+        if (Object.keys(safePublic).length > 0) {
           await updateDoc(doc(db, 'sellers', sellerId), {
-            ...publicUpdates,
+            ...safePublic,
             lastActiveAt: now,
             updatedAt: now,
           });
         }
-        if (privateUpdates && Object.keys(privateUpdates).length > 0) {
+        if (safePrivate && Object.keys(safePrivate).length > 0) {
           await setDoc(
             doc(db, 'sellers', sellerId, 'private', 'contact'),
             {
               sellerId,
               ownerUid: user?.uid || '',
               email: user?.email || '',
-              ...privateUpdates,
+              ...safePrivate,
               updatedAt: now,
             },
             { merge: true }
@@ -1404,6 +1517,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     },
     [user]
   );
+
+  const touchSellerLastActive = useCallback(async (sellerId: string) => {
+    const cleanId = sanitizeId(sellerId);
+    if (!cleanId) return;
+    const now = new Date().toISOString();
+    try {
+      await updateDoc(doc(db, 'sellers', cleanId), {
+        lastActiveAt: now,
+        updatedAt: now,
+      });
+    } catch {
+      // Non-blocking activity touch
+    }
+  }, []);
 
   const addOrUpdateProduct = useCallback(
     async (
@@ -1428,6 +1555,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         throw new Error('Please provide at least one valid https:// or http:// image URL.');
       }
 
+      const policyRequiresReview = settings.productApprovalPolicy !== 'auto_approve_active';
+      let resolvedApproval: ProductApprovalStatus;
+      if (isAdmin) {
+        resolvedApproval = payload.approvalStatus || existing?.approvalStatus || 'approved';
+      } else if (existing) {
+        resolvedApproval =
+          existing.approvalStatus === 'rejected'
+            ? 'pending'
+            : existing.approvalStatus || (policyRequiresReview ? 'pending' : 'approved');
+      } else {
+        resolvedApproval = policyRequiresReview ? 'pending' : 'approved';
+      }
+
       const finalProduct: Product = {
         id,
         name: cleanName,
@@ -1440,16 +1580,26 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ...(typeof payload.salePrice === 'number' && payload.salePrice > 0
           ? { salePrice: Number(payload.salePrice) }
           : {}),
+        ...(typeof payload.wholesalePrice === 'number' && payload.wholesalePrice > 0
+          ? { wholesalePrice: Number(payload.wholesalePrice) }
+          : {}),
+        ...(typeof payload.minOrderQty === 'number' && payload.minOrderQty >= 1
+          ? { minOrderQty: Math.floor(payload.minOrderQty) }
+          : {}),
         sizes: (payload.sizes || ['S', 'M', 'L', 'XL']).slice(0, 20),
         colors: (payload.colors || ['Black', 'White']).slice(0, 20),
         material: (payload.material || '').trim().slice(0, 240),
         specifications: (payload.specifications || '').trim().slice(0, 2000),
+        ...(payload.customizationOptions?.trim()
+          ? { customizationOptions: payload.customizationOptions.trim().slice(0, 1000) }
+          : {}),
         stock: Math.max(0, Math.floor(Number(payload.stock) || 0)),
         sku: (payload.sku || `WL-${id.slice(-6).toUpperCase()}`).trim().slice(0, 64),
         sellerId: payload.sellerId,
         sellerOwnerUid: payload.sellerOwnerUid,
         sellerName: (payload.sellerName || '').slice(0, 120),
         status: payload.status || 'active',
+        approvalStatus: resolvedApproval,
         featured: isAdmin ? Boolean(payload.featured) : existing?.featured || false,
         isTrending: Boolean(payload.isTrending),
         isNewArrival: Boolean(payload.isNewArrival),
@@ -1467,13 +1617,49 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       try {
         await setDoc(doc(db, 'products', id), finalProduct);
+        if (!isAdmin && payload.sellerId) {
+          void touchSellerLastActive(payload.sellerId);
+        }
         return finalProduct;
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `products/${id}`);
         throw err;
       }
     },
-    [products, isAdmin]
+    [products, isAdmin, settings.productApprovalPolicy, touchSellerLastActive]
+  );
+
+  const approveOrRejectProductAdmin = useCallback(
+    async (
+      productId: string,
+      approvalStatus: ProductApprovalStatus,
+      options?: { featured?: boolean; isGoldSeller?: boolean }
+    ) => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const cleanId = sanitizeId(productId);
+      const target = products.find((p) => p.id === cleanId);
+      const now = new Date().toISOString();
+      try {
+        await updateDoc(doc(db, 'products', cleanId), {
+          approvalStatus,
+          ...(typeof options?.featured === 'boolean' ? { featured: options.featured } : {}),
+          ...(typeof options?.isGoldSeller === 'boolean'
+            ? { isGoldSeller: options.isGoldSeller }
+            : {}),
+          updatedAt: now,
+        });
+        await logAdminAction({
+          action: `product_${approvalStatus}`,
+          targetType: 'product',
+          targetId: cleanId,
+          targetLabel: target?.name || cleanId,
+          details: `Product approvalStatus set to ${approvalStatus}`,
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `products/${cleanId}`);
+      }
+    },
+    [isAdmin, products, logAdminAction]
   );
 
   const deleteProduct = useCallback(async (productId: string) => {
@@ -1602,23 +1788,42 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           updatedAt: now,
         };
         await setDoc(doc(db, 'sellers', sellerId), merged, { merge: true });
+        await logAdminAction({
+          action: updates.status
+            ? `seller_status_${updates.status}`
+            : updates.tier
+            ? `seller_tier_${updates.tier}`
+            : 'seller_updated',
+          targetType: 'seller',
+          targetId: sellerId,
+          targetLabel: merged.shopName,
+          details: Object.keys(updates).join(', '),
+        });
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `sellers/${sellerId}`);
       }
     },
-    [isAdmin, sellers]
+    [isAdmin, sellers, logAdminAction]
   );
 
   const deleteSellerAdmin = useCallback(
     async (sellerId: string) => {
       if (!isAdmin) throw new Error('Admin privileges required.');
+      const target = sellers.find((s) => s.id === sellerId);
       try {
         await deleteDoc(doc(db, 'sellers', sellerId));
+        await logAdminAction({
+          action: 'seller_deleted',
+          targetType: 'seller',
+          targetId: sellerId,
+          targetLabel: target?.shopName || sellerId,
+          details: 'Seller storefront removed while preserving historical orders and payouts.',
+        });
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `sellers/${sellerId}`);
       }
     },
-    [isAdmin]
+    [isAdmin, sellers, logAdminAction]
   );
 
   const recordSellerPayoutAdmin = useCallback(
@@ -1628,9 +1833,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       method: string;
       reference?: string;
       note?: string;
+      status?: 'Pending' | 'Paid';
     }) => {
       if (!isAdmin) throw new Error('Admin privileges required.');
       const id = createClientUuid('pay');
+      const now = new Date().toISOString();
+      const status = payload.status || 'Paid';
       const payout: SellerPayout = {
         id,
         sellerId: payload.seller.id,
@@ -1639,31 +1847,123 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         amount: Number(payload.amount),
         method: payload.method.trim().slice(0, 80),
         reference: (payload.reference || '').trim().slice(0, 120),
-        status: 'Paid',
+        status,
         note: (payload.note || '').trim().slice(0, 500),
-        createdAt: new Date().toISOString(),
+        createdAt: now,
+        updatedAt: now,
       };
       try {
         await setDoc(doc(db, 'sellerPayouts', id), payout);
+        await logAdminAction({
+          action: `payout_recorded_${status.toLowerCase()}`,
+          targetType: 'payout',
+          targetId: id,
+          targetLabel: payload.seller.shopName,
+          details: `$${Number(payload.amount).toFixed(2)} via ${payout.method}`,
+        });
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `sellerPayouts/${id}`);
       }
     },
-    [isAdmin]
+    [isAdmin, logAdminAction]
+  );
+
+  const updateSellerPayoutStatusAdmin = useCallback(
+    async (
+      payoutId: string,
+      status: 'Pending' | 'Paid' | 'Reversed',
+      reference?: string,
+      note?: string
+    ) => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const cleanId = sanitizeId(payoutId);
+      const target = sellerPayouts.find((p) => p.id === cleanId);
+      const now = new Date().toISOString();
+      try {
+        await updateDoc(doc(db, 'sellerPayouts', cleanId), {
+          status,
+          ...(typeof reference === 'string' ? { reference: reference.trim().slice(0, 120) } : {}),
+          ...(typeof note === 'string' ? { note: note.trim().slice(0, 500) } : {}),
+          updatedAt: now,
+        });
+        await logAdminAction({
+          action: `payout_status_${status.toLowerCase()}`,
+          targetType: 'payout',
+          targetId: cleanId,
+          targetLabel: target?.sellerName || cleanId,
+          details: `Amount $${Number(target?.amount || 0).toFixed(2)} marked ${status}`,
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `sellerPayouts/${cleanId}`);
+      }
+    },
+    [isAdmin, sellerPayouts, logAdminAction]
   );
 
   const updateSellerOrderStatus = useCallback(
-    async (sellerOrderId: string, orderStatus: OrderStatus) => {
+    async (
+      sellerOrderId: string,
+      orderStatus: OrderStatus,
+      options?: { sellerPreparationConfirmed?: boolean }
+    ) => {
+      const allowedSellerStatuses: OrderStatus[] = [
+        'Order Received',
+        'Confirmed',
+        'Processing',
+        'Shipped',
+      ];
+      const safeStatus =
+        isAdmin || allowedSellerStatuses.includes(orderStatus)
+          ? orderStatus
+          : 'Processing';
+      const now = new Date().toISOString();
       try {
         await updateDoc(doc(db, 'sellerOrders', sellerOrderId), {
-          orderStatus,
-          updatedAt: new Date().toISOString(),
+          orderStatus: safeStatus,
+          ...(typeof options?.sellerPreparationConfirmed === 'boolean'
+            ? { sellerPreparationConfirmed: options.sellerPreparationConfirmed }
+            : {}),
+          updatedAt: now,
         });
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `sellerOrders/${sellerOrderId}`);
       }
     },
-    []
+    [isAdmin]
+  );
+
+  const updateSellerOrderFinancialAdmin = useCallback(
+    async (sellerOrderId: string, refundAdjustment: number) => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const cleanId = sanitizeId(sellerOrderId);
+      const target = sellerOrders.find((so) => so.id === cleanId);
+      if (!target) return;
+      const breakdown = calculateOrderCommissionBreakdown({
+        grossSale: target.grossAmount,
+        commissionRate: target.commissionRate,
+        refundAdjustment,
+      });
+      const now = new Date().toISOString();
+      try {
+        await updateDoc(doc(db, 'sellerOrders', cleanId), {
+          refundAdjustment: breakdown.refundAdjustment,
+          commissionAmount: breakdown.marketplaceCommission,
+          adminEarnings: breakdown.netAdminEarnings,
+          sellerEarnings: breakdown.netSellerEarnings,
+          updatedAt: now,
+        });
+        await logAdminAction({
+          action: 'seller_order_refund_adjustment',
+          targetType: 'order',
+          targetId: cleanId,
+          targetLabel: target.orderNumber,
+          details: `Refund $${breakdown.refundAdjustment.toFixed(2)} applied; net seller $${breakdown.netSellerEarnings.toFixed(2)}`,
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `sellerOrders/${cleanId}`);
+      }
+    },
+    [isAdmin, sellerOrders, logAdminAction]
   );
 
   const updateMarketplaceSettings = useCallback(
@@ -1677,11 +1977,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       try {
         await setDoc(doc(db, 'settings', 'marketplace'), merged);
         setSettings(merged);
+        if (updates.commissionRates || updates.productApprovalPolicy) {
+          await logAdminAction({
+            action: 'marketplace_settings_updated',
+            targetType: 'settings',
+            targetId: 'marketplace',
+            targetLabel: 'Commission & Seller Policy',
+            details: `Rates: ${merged.commissionRates.standard}% / ${merged.commissionRates.seller}% / ${merged.commissionRates.gold}%, Policy: ${merged.productApprovalPolicy || 'admin_review'}`,
+          });
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, 'settings/marketplace');
       }
     },
-    [isAdmin, settings]
+    [isAdmin, settings, logAdminAction]
   );
 
   const saveConsentedSupportMessage = useCallback(
@@ -1871,6 +2180,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     orders,
     sellerOrders,
     sellerPayouts,
+    adminAuditLogs,
     customers,
     inquiries,
     supportConversations,
@@ -1910,7 +2220,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     registerSeller,
     getSellerPrivateContact,
     updateSellerProfile,
+    touchSellerLastActive,
     addOrUpdateProduct,
+    approveOrRejectProductAdmin,
     deleteProduct,
     seedCatalogToCloud,
     updateOrderAdmin,
@@ -1918,7 +2230,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     updateSellerAdmin,
     deleteSellerAdmin,
     recordSellerPayoutAdmin,
+    updateSellerPayoutStatusAdmin,
     updateSellerOrderStatus,
+    updateSellerOrderFinancialAdmin,
     updateMarketplaceSettings,
     saveConsentedSupportMessage,
     fetchConversationMessages,

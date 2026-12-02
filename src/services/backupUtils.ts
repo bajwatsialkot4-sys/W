@@ -15,6 +15,7 @@ import {
   SEEDED_SELLERS,
 } from '../data/catalog';
 import {
+  AdminAuditLog,
   AnalyticsEvent,
   BlogPost,
   CustomerProfile,
@@ -98,6 +99,7 @@ export interface MarketplaceDatabaseBackup {
     reviews: number;
     inquiries: number;
     analytics: number;
+    adminAuditLogs?: number;
     blogPosts: number;
     faqItems: number;
   };
@@ -114,6 +116,7 @@ export interface MarketplaceDatabaseBackup {
     reviews: Review[];
     inquiries: Inquiry[];
     analytics: AnalyticsEvent[];
+    adminAuditLogs?: AdminAuditLog[];
     settings: MarketplaceSettings;
     blogPosts: BlogPost[];
     faqItems: FaqSnapshot[];
@@ -185,16 +188,20 @@ const PRODUCT_RULE_KEYS = new Set<keyof Product>([
   'subcategory',
   'price',
   'salePrice',
+  'wholesalePrice',
+  'minOrderQty',
   'sizes',
   'colors',
   'material',
   'specifications',
+  'customizationOptions',
   'stock',
   'sku',
   'sellerId',
   'sellerOwnerUid',
   'sellerName',
   'status',
+  'approvalStatus',
   'featured',
   'isTrending',
   'isNewArrival',
@@ -219,6 +226,14 @@ const SELLER_RULE_KEYS = new Set<keyof Seller>([
   'businessType',
   'country',
   'city',
+  'description',
+  'productCategories',
+  'websiteUrl',
+  'businessExperience',
+  'logoUrl',
+  'minOrderQtyDefault',
+  'customManufacturingOffered',
+  'customizationCapabilities',
   'status',
   'tier',
   'isGoldSeller',
@@ -239,6 +254,8 @@ const SELLER_PRIVATE_RULE_KEYS = new Set<keyof SellerPrivate>([
   'whatsapp',
   'contactNumber',
   'paymentDetails',
+  'businessDocumentUrl',
+  'businessDocumentNote',
   'updatedAt',
 ]);
 
@@ -295,10 +312,12 @@ const SELLER_ORDER_RULE_KEYS = new Set<keyof SellerOrder>([
   'grossAmount',
   'commissionRate',
   'commissionAmount',
+  'refundAdjustment',
   'sellerEarnings',
   'adminEarnings',
   'orderStatus',
   'paymentStatus',
+  'sellerPreparationConfirmed',
   'createdAt',
   'updatedAt',
 ]);
@@ -314,6 +333,7 @@ const SELLER_PAYOUT_RULE_KEYS = new Set<keyof SellerPayout>([
   'status',
   'note',
   'createdAt',
+  'updatedAt',
 ]);
 
 const CUSTOMER_RULE_KEYS = new Set<keyof CustomerProfile>([
@@ -344,18 +364,41 @@ const REVIEW_RULE_KEYS = new Set<keyof Review>([
 const INQUIRY_RULE_KEYS = new Set<keyof Inquiry>([
   'id',
   'type',
+  'customerUid',
+  'sellerId',
+  'sellerName',
+  'targetProductId',
   'name',
   'email',
+  'country',
+  'productType',
+  'quantity',
+  'sizeRequirements',
+  'customizationDetails',
+  'consentMarketing',
   'subject',
   'message',
+  'relatedOrderNumber',
+  'conversationId',
+  'supportStatus',
+  'adminReply',
+  'repliedAt',
+  'repliedBy',
   'createdAt',
+  'updatedAt',
 ]);
 
 const ANALYTICS_RULE_KEYS = new Set<keyof AnalyticsEvent>([
   'id',
   'eventType',
   'productId',
+  'orderId',
   'path',
+  'utmSource',
+  'utmMedium',
+  'utmCampaign',
+  'referrer',
+  'value',
   'createdAt',
 ]);
 
@@ -413,6 +456,7 @@ export async function exportFullFirestoreBackup(options: {
     reviewsSnap,
     inquiriesSnap,
     analyticsSnap,
+    auditLogsSnap,
     settingsSnap,
   ] = await Promise.all([
     getDocs(collection(db, 'products')),
@@ -424,6 +468,7 @@ export async function exportFullFirestoreBackup(options: {
     getDocs(collection(db, 'reviews')),
     getDocs(collection(db, 'inquiries')),
     getDocs(collection(db, 'analytics')),
+    getDocs(collection(db, 'adminAuditLogs')),
     getDoc(doc(db, 'settings', 'marketplace')),
   ]);
 
@@ -441,6 +486,9 @@ export async function exportFullFirestoreBackup(options: {
   const inquiries = inquiriesSnap.docs.map((d) => ({ ...d.data(), id: d.id } as Inquiry));
   const analytics = analyticsSnap.docs.map(
     (d) => ({ ...d.data(), id: d.id } as AnalyticsEvent)
+  );
+  const adminAuditLogs = auditLogsSnap.docs.map(
+    (d) => ({ ...d.data(), id: d.id } as AdminAuditLog)
   );
 
   const settingsData = settingsSnap.exists()
@@ -524,6 +572,7 @@ export async function exportFullFirestoreBackup(options: {
       reviews: reviews.length,
       inquiries: inquiries.length,
       analytics: analytics.length,
+      adminAuditLogs: adminAuditLogs.length,
       blogPosts: BLOG_POSTS.length,
       faqItems: FAQ_ITEMS.length,
     },
@@ -540,6 +589,7 @@ export async function exportFullFirestoreBackup(options: {
       reviews,
       inquiries,
       analytics,
+      adminAuditLogs,
       settings: settingsData,
       blogPosts: BLOG_POSTS,
       faqItems: FAQ_ITEMS,

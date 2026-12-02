@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowRight, Globe, Ruler, ShieldCheck, Truck } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
+import { isProductPubliclyVisible } from '../services/commissionUtils';
 import ProductCard from '../components/ProductCard';
 import SEO from '../components/SEO';
 import {
@@ -58,7 +59,7 @@ const CAMPAIGNS: CampaignMeta[] = [
 
 export const CampaignLanding: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
-  const { products, settings, formatPrice } = useStore();
+  const { products, sellers, settings, formatPrice } = useStore();
   const [showChart, setShowChart] = useState(false);
 
   const activeCampaign = useMemo(
@@ -67,14 +68,14 @@ export const CampaignLanding: React.FC = () => {
   );
 
   const campaignProducts = useMemo(() => {
-    const active = products.filter((p) => p.status === 'active');
+    const active = products.filter((p) => isProductPubliclyVisible(p, sellers));
     if (!activeCampaign.categoryFilter) {
       return active.filter((p) => p.featured || p.isBestSeller || p.isTrending).slice(0, 12);
     }
     return active
       .filter((p) => p.category === activeCampaign.categoryFilter)
       .slice(0, 12);
-  }, [products, activeCampaign]);
+  }, [products, sellers, activeCampaign]);
 
   return (
     <div className="bg-[#F8F9FA] min-h-screen py-10 px-4">

@@ -9,6 +9,7 @@ import heroApparelImg from '../assets/images/wlord_hero_apparel_1796145261243.jp
 import sialkotFactoryImg from '../assets/images/wlord_sialkot_factory_1796145262881.jpg';
 import leatherJacketImg from '../assets/images/wlord_leather_jacket_1796145262351.jpg';
 import footballKitImg from '../assets/images/wlord_football_kit_1796145262984.jpg';
+import { DEFAULT_COMMISSION_RATES } from '../services/commissionUtils';
 import { EXPANDED_CATALOG_PRODUCTS } from './expandedCatalog';
 
 export const BRAND_LOGO_URL =
@@ -52,10 +53,11 @@ export const DEFAULT_MARKETPLACE_SETTINGS: MarketplaceSettings = {
   defaultCurrency: 'USD',
   currencies: DEFAULT_CURRENCIES,
   commissionRates: {
-    standard: 8,
-    seller: 5,
-    gold: 3,
+    standard: DEFAULT_COMMISSION_RATES.standard,
+    seller: DEFAULT_COMMISSION_RATES.seller,
+    gold: DEFAULT_COMMISSION_RATES.gold,
   },
+  productApprovalPolicy: 'admin_review',
   promoBannerText: 'FREE SHIPPING ON ORDERS OVER $100 · SIALKOT FACTORY-DIRECT EXPORT',
   promoBannerEnabled: true,
   marketingHeadline: 'Factory-Direct Streetwear, Leather Jackets & Custom Sportswear For Global Buyers',
@@ -129,9 +131,18 @@ export const SEEDED_SELLERS: Seller[] = [
     shopName: 'W LORD MARKET Official',
     showName: 'wlord-official',
     fullName: 'W LORD MARKET Manufacturing Hub',
-    businessType: 'OEM Manufacturer & Direct Exporter',
+    businessType: 'Manufacturer',
     country: 'Pakistan',
     city: 'Sialkot',
+    description:
+      'Direct flagship factory hub operating from Sialkot, Pakistan—producing heavyweight fleece hoodies, private-label OEM clothing packs, leather jackets, and custom export apparel for USA, UK, European, and global wholesalers.',
+    productCategories: ['hoodies', 'tshirts', 'jackets', 'custom', 'caps'],
+    businessExperience: '12+ Years International OEM Apparel Export',
+    logoUrl: BRAND_LOGO_URL,
+    minOrderQtyDefault: 20,
+    customManufacturingOffered: true,
+    customizationCapabilities:
+      'Custom Pantone dyeing, woven neck tags, 3D puff embroidery, silk-screen & DTF printing, full tech-pack OEM cut-and-sew.',
     status: 'active',
     tier: 'gold',
     isGoldSeller: true,
@@ -149,9 +160,17 @@ export const SEEDED_SELLERS: Seller[] = [
     shopName: 'Salman Sports SKT',
     showName: 'salman-sports-skt',
     fullName: 'Salman Sports Export Division',
-    businessType: 'Teamwear & Sublimation Factory',
+    businessType: 'Sportswear Supplier',
     country: 'Pakistan',
     city: 'Sialkot',
+    description:
+      'Dedicated teamwear & dye-sublimation division in Sialkot producing football match kits, basketball uniforms, ice hockey sweaters, and club tracksuits for academies and leagues worldwide.',
+    productCategories: ['football', 'sportswear', 'tracksuits', 'tshirts'],
+    businessExperience: '10+ Years Pro Teamwear & Sublimation Production',
+    minOrderQtyDefault: 15,
+    customManufacturingOffered: true,
+    customizationCapabilities:
+      'Full-dye fade-proof sublimation, custom player names & numbers, laser-cut breathable panels, heat-applied club crests.',
     status: 'active',
     tier: 'gold',
     isGoldSeller: true,
@@ -169,9 +188,17 @@ export const SEEDED_SELLERS: Seller[] = [
     shopName: 'Salman FKT',
     showName: 'salman-fkt',
     fullName: 'Salman FKT Leather & Outerwear',
-    businessType: 'Leather & Heavy Fleece Workshop',
+    businessType: 'Manufacturer',
     country: 'Pakistan',
     city: 'Sialkot',
+    description:
+      'Artisanal Sialkot outerwear & leatherwear workshop crafting full-grain cowhide/lambskin jackets, insulated winter bombers, and windproof coach jackets.',
+    productCategories: ['jackets', 'hoodies', 'knitwear'],
+    businessExperience: '9+ Years Leatherwear & Outerwear Atelier',
+    minOrderQtyDefault: 10,
+    customManufacturingOffered: true,
+    customizationCapabilities:
+      'Full-grain aniline hide selection, YKK solid brass hardware, quilted satin linings, chenille varsity patches, custom sizing.',
     status: 'active',
     tier: 'gold',
     isGoldSeller: true,
@@ -189,14 +216,22 @@ export const SEEDED_SELLERS: Seller[] = [
     shopName: 'Arslan Sports',
     showName: 'arsalan-sports',
     fullName: 'Arslan Sports International',
-    businessType: 'Athletic & Fan Kit Manufacturer',
+    businessType: 'Wholesaler',
     country: 'Pakistan',
     city: 'Sialkot',
+    description:
+      'Sialkot sportswear manufacturer & bulk wholesaler specializing in American football jerseys, button-down baseball kits, quick-dry athletic shorts, and pullover training fleece.',
+    productCategories: ['sportswear', 'hoodies', 'activewear'],
+    businessExperience: '7+ Years Athletic & Club Uniform Manufacturing',
+    minOrderQtyDefault: 20,
+    customManufacturingOffered: true,
+    customizationCapabilities:
+      'Tackle-twill numbering, porthole mesh cuts, 4-way stretch athletic grading, bulk club & school outfitting.',
     status: 'active',
     tier: 'seller',
     isGoldSeller: false,
     rank: 4,
-    customCommissionRate: 5,
+    customCommissionRate: 4,
     totalSales: 129,
     totalRevenue: 8140,
     allowCustomerEmailView: false,

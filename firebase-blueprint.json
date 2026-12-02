@@ -2,7 +2,7 @@
   "entities": {
     "Product": {
       "title": "Product",
-      "description": "Marketplace clothing, sportswear, leatherwear, or custom team kit product",
+      "description": "Marketplace clothing, sportswear, leatherwear, wholesale pack, or custom team kit product",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -14,16 +14,20 @@
         "subcategory": { "type": "string", "maxLength": 64 },
         "price": { "type": "number" },
         "salePrice": { "type": "number" },
+        "wholesalePrice": { "type": "number" },
+        "minOrderQty": { "type": "number" },
         "sizes": { "type": "array" },
         "colors": { "type": "array" },
         "material": { "type": "string", "maxLength": 240 },
         "specifications": { "type": "string", "maxLength": 2000 },
+        "customizationOptions": { "type": "string", "maxLength": 1000 },
         "stock": { "type": "number" },
         "sku": { "type": "string", "maxLength": 64 },
         "sellerId": { "type": "string", "maxLength": 128 },
         "sellerOwnerUid": { "type": "string", "maxLength": 128 },
         "sellerName": { "type": "string", "maxLength": 120 },
         "status": { "type": "string", "enum": ["active", "draft", "archived"] },
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
         "featured": { "type": "boolean" },
         "isTrending": { "type": "boolean" },
         "isNewArrival": { "type": "boolean" },
@@ -53,6 +57,14 @@
         "businessType": { "type": "string", "maxLength": 64 },
         "country": { "type": "string", "maxLength": 80 },
         "city": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "productCategories": { "type": "array" },
+        "websiteUrl": { "type": "string", "maxLength": 300 },
+        "businessExperience": { "type": "string", "maxLength": 200 },
+        "logoUrl": { "type": "string", "maxLength": 1000 },
+        "minOrderQtyDefault": { "type": "number" },
+        "customManufacturingOffered": { "type": "boolean" },
+        "customizationCapabilities": { "type": "string", "maxLength": 1000 },
         "status": { "type": "string", "enum": ["pending", "active", "suspended", "rejected"] },
         "tier": { "type": "string", "enum": ["standard", "seller", "gold"] },
         "isGoldSeller": { "type": "boolean" },
@@ -69,7 +81,7 @@
     },
     "SellerPrivate": {
       "title": "SellerPrivate",
-      "description": "Private seller contact and payout credentials",
+      "description": "Private seller contact, business documents, and payout credentials",
       "type": "object",
       "properties": {
         "sellerId": { "type": "string", "maxLength": 128 },
@@ -78,6 +90,8 @@
         "whatsapp": { "type": "string", "maxLength": 40 },
         "contactNumber": { "type": "string", "maxLength": 40 },
         "paymentDetails": { "type": "string", "maxLength": 500 },
+        "businessDocumentUrl": { "type": "string", "maxLength": 1000 },
+        "businessDocumentNote": { "type": "string", "maxLength": 500 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["sellerId", "ownerUid", "email"]
@@ -149,10 +163,12 @@
         "grossAmount": { "type": "number" },
         "commissionRate": { "type": "number" },
         "commissionAmount": { "type": "number" },
+        "refundAdjustment": { "type": "number" },
         "sellerEarnings": { "type": "number" },
         "adminEarnings": { "type": "number" },
         "orderStatus": { "type": "string", "maxLength": 40 },
         "paymentStatus": { "type": "string", "maxLength": 40 },
+        "sellerPreparationConfirmed": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -160,7 +176,7 @@
     },
     "SellerPayout": {
       "title": "SellerPayout",
-      "description": "Admin-recorded seller payout disbursement",
+      "description": "Admin-recorded seller payout disbursement ledger",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -170,9 +186,10 @@
         "amount": { "type": "number" },
         "method": { "type": "string", "maxLength": 80 },
         "reference": { "type": "string", "maxLength": 120 },
-        "status": { "type": "string", "enum": ["Paid", "Reversed"] },
+        "status": { "type": "string", "enum": ["Pending", "Paid", "Reversed"] },
         "note": { "type": "string", "maxLength": 500 },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "sellerId", "sellerOwnerUid", "amount", "method", "status", "createdAt"]
     },
@@ -213,7 +230,7 @@
     },
     "MarketplaceSettings": {
       "title": "MarketplaceSettings",
-      "description": "Admin-configurable shipping, currencies, commissions, banners, and support settings",
+      "description": "Admin-configurable shipping, currencies, commissions, approval policy, banners, and support settings",
       "type": "object",
       "properties": {
         "freeShippingThreshold": { "type": "number" },
@@ -221,6 +238,7 @@
         "defaultCurrency": { "type": "string", "maxLength": 10 },
         "currencies": { "type": "array" },
         "commissionRates": { "type": "object" },
+        "productApprovalPolicy": { "type": "string", "enum": ["admin_review", "auto_approve_active"] },
         "promoBannerText": { "type": "string", "maxLength": 240 },
         "heroHeadline": { "type": "string", "maxLength": 200 },
         "supportEmail": { "type": "string", "maxLength": 160 },
@@ -244,12 +262,15 @@
     },
     "Inquiry": {
       "title": "Inquiry",
-      "description": "Contact support message, human escalation ticket, newsletter signup, or custom wholesale inquiry",
+      "description": "Contact support message, human escalation ticket, wholesale quote (optionally linked to a seller), and newsletter signup",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "type": { "type": "string", "enum": ["contact", "newsletter", "wholesale", "support"] },
         "customerUid": { "type": "string", "maxLength": 128 },
+        "sellerId": { "type": "string", "maxLength": 128 },
+        "sellerName": { "type": "string", "maxLength": 120 },
+        "targetProductId": { "type": "string", "maxLength": 128 },
         "name": { "type": "string", "maxLength": 120 },
         "email": { "type": "string", "maxLength": 160 },
         "country": { "type": "string", "maxLength": 80 },
@@ -270,6 +291,23 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "type", "email", "createdAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable administrator audit trail for seller moderation, ranking, commission, product approval, and payout actions",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 120 },
+        "targetType": { "type": "string", "enum": ["seller", "product", "payout", "order", "settings"] },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "targetLabel": { "type": "string", "maxLength": 160 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "action", "targetType", "targetId", "actorUid", "actorEmail", "createdAt"]
     },
     "SupportConversation": {
       "title": "SupportConversation",
@@ -342,7 +380,7 @@
     },
     "/sellers/{sellerId}/private/contact": {
       "schema": { "$ref": "#/entities/SellerPrivate" },
-      "description": "Private seller contact and payout credentials"
+      "description": "Private seller contact, optional business docs, and payout credentials"
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
@@ -375,6 +413,10 @@
     "/inquiries/{inquiryId}": {
       "schema": { "$ref": "#/entities/Inquiry" },
       "description": "Support inquiries, human handovers, wholesale quotes, and newsletter signups"
+    },
+    "/adminAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable admin action audit trail"
     },
     "/supportConversations/{conversationId}": {
       "schema": { "$ref": "#/entities/SupportConversation" },
