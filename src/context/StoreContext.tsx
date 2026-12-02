@@ -45,6 +45,9 @@ import {
   SellerPrivate,
   SellerStatus,
   SellerTier,
+  SupportConversation,
+  SupportMessage,
+  SupportTicketStatus,
 } from '../types/marketplace';
 import {
   auth,
@@ -163,6 +166,7 @@ export interface StoreContextValue {
   sellerPayouts: SellerPayout[];
   customers: CustomerProfile[];
   inquiries: Inquiry[];
+  supportConversations: SupportConversation[];
   analyticsEvents: AnalyticsEvent[];
   reviews: Review[];
   settings: MarketplaceSettings;
@@ -277,6 +281,29 @@ export interface StoreContextValue {
   updateMarketplaceSettings: (
     updates: Partial<MarketplaceSettings>
   ) => Promise<void>;
+  saveConsentedSupportMessage: (payload: {
+    conversationId?: string;
+    channel: 'chat' | 'voice';
+    language?: string;
+    customerName?: string;
+    customerEmail?: string;
+    relatedOrderNumber?: string;
+    sender: 'customer' | 'assistant' | 'admin';
+    senderLabel?: string;
+    text: string;
+    isVoice?: boolean;
+    status?: 'ai_active' | 'pending_human' | 'resolved';
+  }) => Promise<{ conversationId: string; messageId: string }>;
+  fetchConversationMessages: (conversationId: string) => Promise<SupportMessage[]>;
+  updateSupportConversationAdmin: (
+    conversationId: string,
+    updates: Partial<Pick<SupportConversation, 'status' | 'relatedOrderNumber'>>
+  ) => Promise<void>;
+  purgeExpiredSupportConversations: () => Promise<number>;
+  replyToInquiryAdmin: (
+    inquiryId: string,
+    payload: { supportStatus: SupportTicketStatus; adminReply: string }
+  ) => Promise<void>;
 }
 
 const StoreContext = createContext<StoreContextValue | undefined>(undefined);
@@ -293,6 +320,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [sellerPayouts, setSellerPayouts] = useState<SellerPayout[]>([]);
   const [customers, setCustomers] = useState<CustomerProfile[]>([]);
   const [inquiries, setInquiries] = useState<Inquiry[]>([]);
+  const [supportConversations, setSupportConversations] = useState<SupportConversation[]>([]);
   const [analyticsEvents, setAnalyticsEvents] = useState<AnalyticsEvent[]>([]);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [settings, setSettings] = useState<MarketplaceSettings>(DEFAULT_MARKETPLACE_SETTINGS);
@@ -444,6 +472,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               ...(DEFAULT_MARKETPLACE_SETTINGS.socialLinks!),
               ...(data.socialLinks || {}),
             },
+            aiSupport: {
+              ...(DEFAULT_MARKETPLACE_SETTINGS.aiSupport!),
+              ...(data.aiSupport || {}),
+            },
+            messageTemplates: {
+              ...(DEFAULT_MARKETPLACE_SETTINGS.messageTemplates!),
+              ...(data.messageTemplates || {}),
+            },
           });
         }
       },
@@ -468,6 +504,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setSellerPayouts([]);
       setCustomers([]);
       setInquiries([]);
+      setSupportConversations([]);
       setAnalyticsEvents([]);
       return;
     }
@@ -529,6 +566,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           (err) => handleFirestoreError(err, OperationType.LIST, 'analytics', true)
         )
       );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'supportConversations'), orderBy('updatedAt', 'desc'), limit(200)),
+          (snap) => {
+            setSupportConversations(
+              snap.docs.map((d) => ({ ...d.data(), id: d.id } as SupportConversation))
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'supportConversations', true)
+        )
+      );
     } else {
       // Customer's private orders
       unsubs.push(
@@ -573,6 +621,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             setSellerPayouts(list);
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'sellerPayouts', true)
+        )
+      );
+      // Verified customer's own consented support conversations
+      unsubs.push(
+        onSnapshot(
+          query(
+            collection(db, 'supportConversations'),
+            where('customerUid', '==', user.uid)
+          ),
+          (snap) => {
+            const list = snap.docs.map((d) => ({ ...d.data(), id: d.id } as SupportConversation));
+            list.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+            setSupportConversations(list);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'supportConversations', true)
         )
       );
     }
@@ -1029,7 +1092,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updatedAt: now,
       };
 
-      const notif = await dispatchOrderNotifications(baseOrder, settings.supportWhatsapp);
+      const notif = await dispatchOrderNotifications(baseOrder, settings.supportWhatsapp, settings);
       const orderDoc: Order = {
         ...baseOrder,
         emailNotificationStatus: notif.emailNotificationStatus.slice(0, 200),
@@ -1197,9 +1260,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const submitInquiry = useCallback(async (data: Omit<Inquiry, 'id' | 'createdAt'>) => {
     const id = createClientUuid('inq');
+    const verifiedUid = user && user.emailVerified ? user.uid : '';
     const docData: Inquiry = {
       id,
       type: data.type,
+      ...(verifiedUid ? { customerUid: verifiedUid } : {}),
       email: data.email.trim().slice(0, 160),
       ...(data.name ? { name: data.name.trim().slice(0, 120) } : {}),
       ...(data.country ? { country: data.country.trim().slice(0, 80) } : {}),
@@ -1214,6 +1279,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         : {}),
       ...(data.subject ? { subject: data.subject.trim().slice(0, 200) } : {}),
       ...(data.message ? { message: data.message.trim().slice(0, 2000) } : {}),
+      ...(data.relatedOrderNumber
+        ? { relatedOrderNumber: data.relatedOrderNumber.trim().slice(0, 40) }
+        : {}),
+      ...(data.conversationId ? { conversationId: sanitizeId(data.conversationId) } : {}),
+      ...(data.type === 'support' ? { supportStatus: 'open' as SupportTicketStatus } : {}),
       createdAt: new Date().toISOString(),
     };
     try {
@@ -1221,7 +1291,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `inquiries/${id}`);
     }
-  }, []);
+  }, [user]);
 
   const registerSeller = useCallback(
     async (payload: {
@@ -1614,6 +1684,183 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [isAdmin, settings]
   );
 
+  const saveConsentedSupportMessage = useCallback(
+    async (payload: {
+      conversationId?: string;
+      channel: 'chat' | 'voice';
+      language?: string;
+      customerName?: string;
+      customerEmail?: string;
+      relatedOrderNumber?: string;
+      sender: 'customer' | 'assistant' | 'admin';
+      senderLabel?: string;
+      text: string;
+      isVoice?: boolean;
+      status?: 'ai_active' | 'pending_human' | 'resolved';
+    }): Promise<{ conversationId: string; messageId: string }> => {
+      const now = new Date().toISOString();
+      const convId = payload.conversationId ? sanitizeId(payload.conversationId) : createClientUuid('conv');
+      const messageId = createClientUuid('msg');
+      const verifiedUid = user && user.emailVerified ? user.uid : '';
+      const retentionDays = Math.min(
+        730,
+        Math.max(1, settings.aiSupport?.transcriptRetentionDays || 90)
+      );
+      const expiresAt = new Date(Date.now() + retentionDays * 86400 * 1000).toISOString();
+
+      const existingConv = supportConversations.find((c) => c.id === convId);
+      const msgUid =
+        payload.sender === 'admin' && existingConv?.customerUid
+          ? existingConv.customerUid
+          : verifiedUid;
+
+      try {
+        if (!existingConv && !payload.conversationId) {
+          const convDoc: SupportConversation = {
+            id: convId,
+            ...(verifiedUid ? { customerUid: verifiedUid } : {}),
+            ...(payload.customerName ? { customerName: payload.customerName.trim().slice(0, 120) } : {}),
+            ...(payload.customerEmail ? { customerEmail: payload.customerEmail.trim().slice(0, 160) } : {}),
+            ...(payload.relatedOrderNumber
+              ? { relatedOrderNumber: payload.relatedOrderNumber.trim().slice(0, 40) }
+              : {}),
+            language: (payload.language || 'en').slice(0, 16),
+            channel: payload.channel,
+            status: payload.status || 'ai_active',
+            consentGranted: true,
+            consentAt: now,
+            retentionDays,
+            expiresAt,
+            lastQuestion:
+              payload.sender === 'customer' ? payload.text.trim().slice(0, 300) : undefined,
+            messageCount: 1,
+            createdAt: now,
+            updatedAt: now,
+          };
+          await setDoc(doc(db, 'supportConversations', convId), convDoc);
+        } else if (isAdmin || (verifiedUid && existingConv?.customerUid === verifiedUid)) {
+          const nextCount = (existingConv?.messageCount || 0) + 1;
+          await updateDoc(doc(db, 'supportConversations', convId), {
+            ...(payload.customerName ? { customerName: payload.customerName.trim().slice(0, 120) } : {}),
+            ...(payload.customerEmail ? { customerEmail: payload.customerEmail.trim().slice(0, 160) } : {}),
+            ...(payload.relatedOrderNumber
+              ? { relatedOrderNumber: payload.relatedOrderNumber.trim().slice(0, 40) }
+              : {}),
+            ...(payload.status ? { status: payload.status } : {}),
+            ...(payload.sender === 'customer'
+              ? { lastQuestion: payload.text.trim().slice(0, 300) }
+              : {}),
+            channel: payload.channel,
+            messageCount: nextCount,
+            updatedAt: now,
+          });
+        }
+
+        const msgDoc: SupportMessage = {
+          id: messageId,
+          conversationId: convId,
+          ...(msgUid ? { customerUid: msgUid } : {}),
+          sender: payload.sender,
+          ...(payload.senderLabel ? { senderLabel: payload.senderLabel.trim().slice(0, 80) } : {}),
+          text: payload.text.trim().slice(0, 4000),
+          ...(typeof payload.isVoice === 'boolean' ? { isVoice: payload.isVoice } : {}),
+          createdAt: now,
+        };
+        await setDoc(doc(db, 'supportConversations', convId, 'messages', messageId), msgDoc);
+        return { conversationId: convId, messageId };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `supportConversations/${convId}`, true);
+        return { conversationId: convId, messageId };
+      }
+    },
+    [user, isAdmin, settings.aiSupport, supportConversations]
+  );
+
+  const fetchConversationMessages = useCallback(
+    async (conversationId: string): Promise<SupportMessage[]> => {
+      const cleanId = sanitizeId(conversationId);
+      if (!cleanId) return [];
+      try {
+        const snap = await getDocs(
+          query(
+            collection(db, 'supportConversations', cleanId, 'messages'),
+            orderBy('createdAt', 'asc')
+          )
+        );
+        return snap.docs.map((d) => ({ ...d.data(), id: d.id } as SupportMessage));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, `supportConversations/${cleanId}/messages`, true);
+        return [];
+      }
+    },
+    []
+  );
+
+  const updateSupportConversationAdmin = useCallback(
+    async (
+      conversationId: string,
+      updates: Partial<Pick<SupportConversation, 'status' | 'relatedOrderNumber'>>
+    ) => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const cleanId = sanitizeId(conversationId);
+      try {
+        await updateDoc(doc(db, 'supportConversations', cleanId), {
+          ...updates,
+          updatedAt: new Date().toISOString(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `supportConversations/${cleanId}`);
+      }
+    },
+    [isAdmin]
+  );
+
+  const purgeExpiredSupportConversations = useCallback(async (): Promise<number> => {
+    if (!isAdmin) throw new Error('Admin privileges required.');
+    const nowMs = Date.now();
+    const expired = supportConversations.filter((c) => {
+      const exp = Date.parse(c.expiresAt);
+      return Number.isFinite(exp) && exp < nowMs;
+    });
+    let deleted = 0;
+    for (const conv of expired) {
+      try {
+        const msgsSnap = await getDocs(collection(db, 'supportConversations', conv.id, 'messages'));
+        const batch = writeBatch(db);
+        msgsSnap.docs.forEach((mDoc) => batch.delete(mDoc.ref));
+        batch.delete(doc(db, 'supportConversations', conv.id));
+        await batch.commit();
+        deleted++;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `supportConversations/${conv.id}`, true);
+      }
+    }
+    return deleted;
+  }, [isAdmin, supportConversations]);
+
+  const replyToInquiryAdmin = useCallback(
+    async (
+      inquiryId: string,
+      payload: { supportStatus: SupportTicketStatus; adminReply: string }
+    ) => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const cleanId = sanitizeId(inquiryId);
+      const now = new Date().toISOString();
+      try {
+        await updateDoc(doc(db, 'inquiries', cleanId), {
+          supportStatus: payload.supportStatus,
+          adminReply: payload.adminReply.trim().slice(0, 2000),
+          repliedAt: now,
+          repliedBy: (user?.email || 'ukusa2439@gmail.com').slice(0, 160),
+          updatedAt: now,
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `inquiries/${cleanId}`);
+      }
+    },
+    [isAdmin, user]
+  );
+
   const value: StoreContextValue = {
     user,
     authReady,
@@ -1626,6 +1873,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     sellerPayouts,
     customers,
     inquiries,
+    supportConversations,
     analyticsEvents,
     reviews,
     settings,
@@ -1672,6 +1920,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     recordSellerPayoutAdmin,
     updateSellerOrderStatus,
     updateMarketplaceSettings,
+    saveConsentedSupportMessage,
+    fetchConversationMessages,
+    updateSupportConversationAdmin,
+    purgeExpiredSupportConversations,
+    replyToInquiryAdmin,
   };
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;

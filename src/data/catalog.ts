@@ -88,6 +88,36 @@ export const DEFAULT_MARKETPLACE_SETTINGS: MarketplaceSettings = {
     youtube: '',
     pinterest: '',
   },
+  aiSupport: {
+    enabled: true,
+    provider: 'gemini',
+    model: 'gemini-4-hydrogen',
+    voiceEnabled: true,
+    defaultLanguage: 'en',
+    welcomeMessage:
+      'Welcome to W LORD MARKET. Ask about product sizes, materials, wholesale quotes, shipping thresholds, or order tracking.',
+    customBusinessInstructions:
+      'Highlight Sialkot direct manufacturing, $100+ free international shipping, and guide buyers to verified product pages or the Wholesale Hub for custom bulk kits.',
+    transcriptRetentionDays: 90,
+  },
+  messageTemplates: {
+    orderReceived:
+      'Hello {customerName}, W LORD MARKET has received your order {orderNumber} (${total} USD). Our team will review stock and custom sizing before issuing your invoice link. Track anytime: {trackingUrl}',
+    orderConfirmed:
+      'Hello {customerName}, your order {orderNumber} is confirmed by our Sialkot export desk. Current status: {orderStatus}.',
+    awaitingPayment:
+      'Hello {customerName}, order {orderNumber} (${total} USD) is approved and awaiting payment via your authorized link: {paymentLink}',
+    paymentReceived:
+      'Thank you {customerName}. Payment has been verified for order {orderNumber}. Production and export preparation are scheduled.',
+    orderProcessing:
+      'Hello {customerName}, your order {orderNumber} is currently in processing and quality inspection.',
+    orderShipped:
+      'Hello {customerName}, your order {orderNumber} has shipped from Sialkot. Track status at {trackingUrl}.',
+    orderDelivered:
+      'Hello {customerName}, order {orderNumber} is marked as delivered. Contact our support desk if you need any post-delivery assistance.',
+    supportEnquiryReceived:
+      'Hello {customerName}, we have logged your human support request ({enquiryId}). An administrator will respond to {customerEmail}.',
+  },
   payoneerWorkflowNote:
     'Orders undergo manual Admin approval before Payoneer or direct invoice links are dispatched to verify stock and custom sizing.',
 };

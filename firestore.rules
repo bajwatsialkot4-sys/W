@@ -264,14 +264,17 @@ service cloud.firestore {
     function isValidInquiry(data) {
       return data.keys().hasAll(['id', 'type', 'email', 'createdAt']) &&
         data.keys().hasOnly([
-          'id', 'type', 'name', 'email', 'country', 'productType', 'quantity',
+          'id', 'type', 'customerUid', 'name', 'email', 'country', 'productType', 'quantity',
           'sizeRequirements', 'customizationDetails', 'consentMarketing',
-          'subject', 'message', 'createdAt'
+          'subject', 'message', 'relatedOrderNumber', 'conversationId',
+          'supportStatus', 'adminReply', 'repliedAt', 'repliedBy',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
-        data.type in ['contact', 'newsletter', 'wholesale'] &&
+        data.type in ['contact', 'newsletter', 'wholesale', 'support'] &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
         data.createdAt is string && data.createdAt.size() <= 64 &&
+        isOptionalString(data, 'customerUid', 128) &&
         isOptionalString(data, 'name', 120) &&
         isOptionalString(data, 'country', 80) &&
         isOptionalString(data, 'productType', 100) &&
@@ -280,7 +283,59 @@ service cloud.firestore {
         isOptionalString(data, 'customizationDetails', 500) &&
         isOptionalBool(data, 'consentMarketing') &&
         isOptionalString(data, 'subject', 200) &&
-        isOptionalString(data, 'message', 2000);
+        isOptionalString(data, 'message', 2000) &&
+        isOptionalString(data, 'relatedOrderNumber', 40) &&
+        isOptionalString(data, 'conversationId', 128) &&
+        (!('supportStatus' in data) || data.supportStatus in ['open', 'pending_human', 'resolved']) &&
+        isOptionalString(data, 'adminReply', 2000) &&
+        isOptionalString(data, 'repliedAt', 64) &&
+        isOptionalString(data, 'repliedBy', 160) &&
+        isOptionalString(data, 'updatedAt', 64);
+    }
+
+    function isValidSupportConversation(data) {
+      return data.keys().hasAll([
+          'id', 'language', 'channel', 'status', 'consentGranted', 'consentAt',
+          'retentionDays', 'expiresAt', 'messageCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'customerUid', 'customerName', 'customerEmail', 'relatedOrderNumber',
+          'language', 'channel', 'status', 'consentGranted', 'consentAt',
+          'retentionDays', 'expiresAt', 'lastQuestion', 'messageCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.language is string && data.language.size() >= 2 && data.language.size() <= 16 &&
+        data.channel in ['chat', 'voice'] &&
+        data.status in ['ai_active', 'pending_human', 'resolved'] &&
+        data.consentGranted == true &&
+        data.consentAt is string && data.consentAt.size() <= 64 &&
+        data.retentionDays is number && data.retentionDays >= 1 && data.retentionDays <= 730 &&
+        data.expiresAt is string && data.expiresAt.size() <= 64 &&
+        data.messageCount is number && data.messageCount >= 0 && data.messageCount <= 500 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        isOptionalString(data, 'customerUid', 128) &&
+        isOptionalString(data, 'customerName', 120) &&
+        isOptionalString(data, 'customerEmail', 160) &&
+        isOptionalString(data, 'relatedOrderNumber', 40) &&
+        isOptionalString(data, 'lastQuestion', 300);
+    }
+
+    function isValidSupportMessage(data) {
+      return data.keys().hasAll(['id', 'conversationId', 'sender', 'text', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'conversationId', 'customerUid', 'sender', 'senderLabel',
+          'text', 'isVoice', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.conversationId) &&
+        data.sender in ['customer', 'assistant', 'admin'] &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 4000 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        isOptionalString(data, 'customerUid', 128) &&
+        isOptionalString(data, 'senderLabel', 80) &&
+        isOptionalBool(data, 'isVoice');
     }
 
     function isValidAnalyticsEvent(data) {
@@ -492,11 +547,70 @@ service cloud.firestore {
       allow write: if isValidId(settingId) && isAdmin();
     }
 
-    // Support Inquiries & Newsletter (Admin read only)
+    // Support Inquiries, Human Escalations, Wholesale & Newsletter
     match /inquiries/{inquiryId} {
-      allow create: if isValidId(inquiryId) && isValidInquiry(incoming());
-      allow get, list, delete: if isAdmin();
-      allow update: if false;
+      allow create: if isValidId(inquiryId) && isValidInquiry(incoming()) && (
+        isAdmin() || (
+          !('adminReply' in incoming()) &&
+          !('repliedAt' in incoming()) &&
+          !('repliedBy' in incoming()) &&
+          (!('supportStatus' in incoming()) || incoming().supportStatus == 'open') &&
+          (!('customerUid' in incoming()) || incoming().customerUid == '' || (isVerifiedUser() && incoming().customerUid == request.auth.uid))
+        )
+      );
+      allow get: if isValidId(inquiryId) && (isAdmin() || (isVerifiedUser() && existing().customerUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.customerUid == request.auth.uid);
+      allow update: if isValidId(inquiryId) && isAdmin() && isValidInquiry(incoming());
+      allow delete: if isValidId(inquiryId) && isAdmin();
+    }
+
+    // Consented Support Conversations & Transcripts (Strict PII Isolation)
+    match /supportConversations/{conversationId} {
+      allow get: if isValidId(conversationId) && (isAdmin() || (isVerifiedUser() && existing().customerUid == request.auth.uid));
+      allow list: if isAdmin() || (isVerifiedUser() && resource.data.customerUid == request.auth.uid);
+      allow create: if isValidId(conversationId) && isValidSupportConversation(incoming()) && (
+        isAdmin() || (
+          incoming().status in ['ai_active', 'pending_human'] &&
+          (!('customerUid' in incoming()) || incoming().customerUid == '' || (isVerifiedUser() && incoming().customerUid == request.auth.uid))
+        )
+      );
+      allow update: if isValidId(conversationId) && isValidSupportConversation(incoming()) && (
+        isAdmin() || (
+          isVerifiedUser() &&
+          existing().customerUid == request.auth.uid &&
+          incoming().customerUid == existing().customerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().consentGranted == existing().consentGranted &&
+          existing().status != 'resolved' &&
+          incoming().status in ['ai_active', 'pending_human'] &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'customerName', 'customerEmail', 'relatedOrderNumber',
+            'channel', 'status', 'lastQuestion', 'messageCount', 'updatedAt'
+          ])
+        )
+      );
+      allow delete: if isValidId(conversationId) && isAdmin();
+
+      match /messages/{messageId} {
+        allow get: if isValidId(conversationId) && isValidId(messageId) && (
+          isAdmin() || (isVerifiedUser() && existing().customerUid == request.auth.uid)
+        );
+        allow list: if isAdmin() || (isVerifiedUser() && resource.data.customerUid == request.auth.uid);
+        allow create: if isValidId(conversationId) && isValidId(messageId) &&
+          isValidSupportMessage(incoming()) &&
+          incoming().conversationId == conversationId &&
+          exists(/databases/$(database)/documents/supportConversations/$(conversationId)) &&
+          get(/databases/$(database)/documents/supportConversations/$(conversationId)).data.consentGranted == true && (
+            isAdmin() || (
+              incoming().sender in ['customer', 'assistant'] && (
+                (!('customerUid' in incoming()) || incoming().customerUid == '') ||
+                (isVerifiedUser() && incoming().customerUid == request.auth.uid && get(/databases/$(database)/documents/supportConversations/$(conversationId)).data.customerUid == request.auth.uid)
+              )
+            )
+          );
+        allow update: if false;
+        allow delete: if isValidId(conversationId) && isValidId(messageId) && isAdmin();
+      }
     }
 
     // Storefront Analytics Events (Admin read only)

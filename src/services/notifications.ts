@@ -1,4 +1,6 @@
-import { Order } from '../types/marketplace';
+import { DEFAULT_MARKETPLACE_SETTINGS } from '../data/catalog';
+import { MarketplaceSettings, Order } from '../types/marketplace';
+import { dispatchTemplatedEmail, renderMessageTemplate } from './aiSupportService';
 
 export interface NotificationDispatchResult {
   emailNotificationStatus: string;
@@ -24,19 +26,66 @@ export function buildWhatsAppOrderUrl(whatsappNumber: string, order: Order): str
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
 
+export function buildTemplatedOrderMessage(
+  stage:
+    | 'orderReceived'
+    | 'orderConfirmed'
+    | 'awaitingPayment'
+    | 'paymentReceived'
+    | 'orderProcessing'
+    | 'orderShipped'
+    | 'orderDelivered',
+  order: Order,
+  settings: MarketplaceSettings
+): string {
+  const templates = {
+    ...DEFAULT_MARKETPLACE_SETTINGS.messageTemplates!,
+    ...(settings.messageTemplates || {}),
+  };
+  const trackingUrl = `https://www.wlordmarket.com/#/track-order?order=${encodeURIComponent(
+    order.orderNumber
+  )}`;
+  return renderMessageTemplate(templates[stage], {
+    customerName: order.customerName,
+    customerEmail: order.customerEmail,
+    orderNumber: order.orderNumber,
+    total: order.total.toFixed(2),
+    orderStatus: order.orderStatus,
+    paymentStatus: order.paymentStatus,
+    trackingUrl,
+    paymentLink: order.paymentLink || 'Pending Admin Invoice Verification',
+  });
+}
+
 export async function dispatchOrderNotifications(
   order: Order,
-  supportWhatsapp: string
+  supportWhatsapp: string,
+  settings?: MarketplaceSettings
 ): Promise<NotificationDispatchResult> {
-  const webhookUrl = import.meta.env.VITE_EMAIL_WEBHOOK_URL as string | undefined;
   const envWhatsapp = (import.meta.env.VITE_WHATSAPP_NUMBER as string | undefined) || supportWhatsapp;
   const whatsappShareUrl = buildWhatsAppOrderUrl(envWhatsapp || '', order);
 
-  let emailNotificationStatus = 'Email dispatch not configured (configure VITE_EMAIL_WEBHOOK_URL for live email delivery)';
+  const templatedBody = settings
+    ? buildTemplatedOrderMessage('orderReceived', order, settings)
+    : `Order ${order.orderNumber} received for $${order.total.toFixed(2)} USD.`;
 
-  if (webhookUrl && webhookUrl.trim().startsWith('http')) {
+  // 1) Try server-side webhook relay first (supports server EMAIL_WEBHOOK_URL or VITE_EMAIL_WEBHOOK_URL)
+  const serverAttempt = await dispatchTemplatedEmail({
+    type: 'order_received',
+    toEmail: order.customerEmail,
+    customerName: order.customerName,
+    orderNumber: order.orderNumber,
+    subject: `W LORD MARKET — Order ${order.orderNumber} Received`,
+    message: templatedBody,
+  });
+
+  let emailNotificationStatus = serverAttempt.statusText;
+
+  // 2) Fallback to public VITE_EMAIL_WEBHOOK_URL if running purely static without server relay
+  const clientWebhookUrl = (import.meta.env.VITE_EMAIL_WEBHOOK_URL as string | undefined)?.trim();
+  if (!serverAttempt.configured && clientWebhookUrl && clientWebhookUrl.startsWith('http')) {
     try {
-      const res = await fetch(webhookUrl.trim(), {
+      const res = await fetch(clientWebhookUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -48,11 +97,12 @@ export async function dispatchOrderNotifications(
           currencyCode: order.currencyCode || 'USD',
           orderStatus: order.orderStatus,
           paymentStatus: order.paymentStatus,
+          message: templatedBody,
           items: order.items,
         }),
       });
       if (res.ok) {
-        emailNotificationStatus = 'Sent via configured email webhook';
+        emailNotificationStatus = 'Confirmed delivered via configured email webhook';
       } else {
         emailNotificationStatus = `Webhook responded HTTP ${res.status} — review order in Admin Panel`;
       }
@@ -62,7 +112,7 @@ export async function dispatchOrderNotifications(
   }
 
   const whatsappNotificationStatus = whatsappShareUrl
-    ? 'Ready for direct WhatsApp order dispatch'
+    ? 'WhatsApp draft link ready (customer/admin manual send)'
     : 'WhatsApp number not configured in Settings';
 
   return {

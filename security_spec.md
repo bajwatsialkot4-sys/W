@@ -7,6 +7,7 @@
 4. Customer PII (`customerEmail`, `customerPhone`, `address`, `postalCode`) inside `/orders/{orderId}` is strictly isolated to the owning `customerUid` and Admins. Sellers receive `/sellerOrders/{sellerOrderId}` without private customer email unless explicitly authorized by an Admin.
 5. Seller private contact and payout credentials live strictly in `/sellers/{sellerId}/private/contact` readable only by the seller's `ownerUid` or Admin.
 6. Every document ID and string field obeys strict length and character constraints.
+7. Consented AI support conversations (`/supportConversations/{conversationId}`) MUST have `consentGranted == true`, enforce strict ownership isolation (`isAdmin()` or `customerUid == request.auth.uid`), and forbid unauthorized sellers or guests from reading transcripts.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Self-Promote Admin**: Non-admin user tries to write `/admins/{uid}` (`PERMISSION_DENIED`).
@@ -20,4 +21,7 @@
 9. **ID Poisoning**: User writes `/products/` with a 200-char invalid ID containing `$` (`PERMISSION_DENIED`).
 10. **Settings Tampering**: Customer updates `/settings/marketplace` changing `freeShippingThreshold: 0` (`PERMISSION_DENIED`).
 11. **Order Tracking List Scraping**: Anonymous user runs `list` query on `/orderTracking` (`PERMISSION_DENIED`).
-12. **Inquiry Harvesting**: Non-admin reads `/inquiries` (`PERMISSION_DENIED`).
+12. **Inquiry & Transcript Harvesting**: Non-admin seller or unrelated customer reads `/inquiries` or `/supportConversations` (`PERMISSION_DENIED`).
+13. **Unconsented Transcript Write**: Client writes `/supportConversations/{id}` with `consentGranted: false` (`PERMISSION_DENIED`).
+14. **Admin Reply Spoofing**: Customer submits `/inquiries/{id}` with pre-filled `adminReply` or `supportStatus: 'resolved'` (`PERMISSION_DENIED`).
+

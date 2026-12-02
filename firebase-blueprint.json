@@ -236,17 +236,20 @@
         "googleSearchConsoleVerification": { "type": "string", "maxLength": 128 },
         "homepageSections": { "type": "object" },
         "socialLinks": { "type": "object" },
+        "aiSupport": { "type": "object" },
+        "messageTemplates": { "type": "object" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["freeShippingThreshold", "standardShippingFee", "defaultCurrency", "commissionRates"]
     },
     "Inquiry": {
       "title": "Inquiry",
-      "description": "Contact support message, newsletter signup, or custom wholesale manufacturing inquiry",
+      "description": "Contact support message, human escalation ticket, newsletter signup, or custom wholesale inquiry",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
-        "type": { "type": "string", "enum": ["contact", "newsletter", "wholesale"] },
+        "type": { "type": "string", "enum": ["contact", "newsletter", "wholesale", "support"] },
+        "customerUid": { "type": "string", "maxLength": 128 },
         "name": { "type": "string", "maxLength": 120 },
         "email": { "type": "string", "maxLength": 160 },
         "country": { "type": "string", "maxLength": 80 },
@@ -257,9 +260,56 @@
         "consentMarketing": { "type": "boolean" },
         "subject": { "type": "string", "maxLength": 200 },
         "message": { "type": "string", "maxLength": 2000 },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "relatedOrderNumber": { "type": "string", "maxLength": 40 },
+        "conversationId": { "type": "string", "maxLength": 128 },
+        "supportStatus": { "type": "string", "enum": ["open", "pending_human", "resolved"] },
+        "adminReply": { "type": "string", "maxLength": 2000 },
+        "repliedAt": { "type": "string", "format": "date-time" },
+        "repliedBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "type", "email", "createdAt"]
+    },
+    "SupportConversation": {
+      "title": "SupportConversation",
+      "description": "Consented AI & human support conversation header with retention policy metadata",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "customerUid": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "customerEmail": { "type": "string", "maxLength": 160 },
+        "relatedOrderNumber": { "type": "string", "maxLength": 40 },
+        "language": { "type": "string", "maxLength": 16 },
+        "channel": { "type": "string", "enum": ["chat", "voice"] },
+        "status": { "type": "string", "enum": ["ai_active", "pending_human", "resolved"] },
+        "consentGranted": { "type": "boolean" },
+        "consentAt": { "type": "string", "format": "date-time" },
+        "retentionDays": { "type": "number" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "lastQuestion": { "type": "string", "maxLength": 300 },
+        "messageCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "language", "channel", "status", "consentGranted", "consentAt", "retentionDays", "expiresAt", "messageCount", "createdAt", "updatedAt"]
+    },
+    "SupportMessage": {
+      "title": "SupportMessage",
+      "description": "Individual chronological message inside a consented support conversation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "conversationId": { "type": "string", "maxLength": 128 },
+        "customerUid": { "type": "string", "maxLength": 128 },
+        "sender": { "type": "string", "enum": ["customer", "assistant", "admin"] },
+        "senderLabel": { "type": "string", "maxLength": 80 },
+        "text": { "type": "string", "maxLength": 4000 },
+        "isVoice": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "conversationId", "sender", "text", "createdAt"]
     },
     "AnalyticsEvent": {
       "title": "AnalyticsEvent",
@@ -324,7 +374,15 @@
     },
     "/inquiries/{inquiryId}": {
       "schema": { "$ref": "#/entities/Inquiry" },
-      "description": "Support inquiries and newsletter signups"
+      "description": "Support inquiries, human handovers, wholesale quotes, and newsletter signups"
+    },
+    "/supportConversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/SupportConversation" },
+      "description": "Consented AI & human support conversation transcripts isolated to owning user or Admin"
+    },
+    "/supportConversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/SupportMessage" },
+      "description": "Chronological support transcript messages guarded by parent consentGranted invariant"
     },
     "/analytics/{eventId}": {
       "schema": { "$ref": "#/entities/AnalyticsEvent" },

@@ -254,6 +254,28 @@ export interface SocialLinksConfig {
   pinterest: string;
 }
 
+export interface AiSupportConfig {
+  enabled: boolean;
+  provider: 'gemini' | 'openai_compatible' | 'disabled';
+  model: string;
+  voiceEnabled: boolean;
+  defaultLanguage: 'en';
+  welcomeMessage: string;
+  customBusinessInstructions: string;
+  transcriptRetentionDays: number;
+}
+
+export interface MessageTemplatesConfig {
+  orderReceived: string;
+  orderConfirmed: string;
+  awaitingPayment: string;
+  paymentReceived: string;
+  orderProcessing: string;
+  orderShipped: string;
+  orderDelivered: string;
+  supportEnquiryReceived: string;
+}
+
 export interface MarketplaceSettings {
   freeShippingThreshold: number;
   standardShippingFee: number;
@@ -278,13 +300,18 @@ export interface MarketplaceSettings {
   seoDefaultDescription?: string;
   homepageSections?: HomepageSectionConfig;
   socialLinks?: SocialLinksConfig;
+  aiSupport?: AiSupportConfig;
+  messageTemplates?: MessageTemplatesConfig;
   payoneerWorkflowNote: string;
   updatedAt?: string;
 }
 
+export type SupportTicketStatus = 'open' | 'pending_human' | 'resolved';
+
 export interface Inquiry {
   id: string;
-  type: 'contact' | 'newsletter' | 'wholesale';
+  type: 'contact' | 'newsletter' | 'wholesale' | 'support';
+  customerUid?: string;
   name?: string;
   email: string;
   country?: string;
@@ -295,6 +322,43 @@ export interface Inquiry {
   consentMarketing?: boolean;
   subject?: string;
   message?: string;
+  relatedOrderNumber?: string;
+  conversationId?: string;
+  supportStatus?: SupportTicketStatus;
+  adminReply?: string;
+  repliedAt?: string;
+  repliedBy?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface SupportConversation {
+  id: string;
+  customerUid?: string;
+  customerName?: string;
+  customerEmail?: string;
+  relatedOrderNumber?: string;
+  language: string;
+  channel: 'chat' | 'voice';
+  status: 'ai_active' | 'pending_human' | 'resolved';
+  consentGranted: boolean;
+  consentAt: string;
+  retentionDays: number;
+  expiresAt: string;
+  lastQuestion?: string;
+  messageCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SupportMessage {
+  id: string;
+  conversationId: string;
+  customerUid?: string;
+  sender: 'customer' | 'assistant' | 'admin';
+  senderLabel?: string;
+  text: string;
+  isVoice?: boolean;
   createdAt: string;
 }
 
