@@ -67,12 +67,21 @@
         "customizationCapabilities": { "type": "string", "maxLength": 1000 },
         "status": { "type": "string", "enum": ["pending", "active", "suspended", "rejected"] },
         "tier": { "type": "string", "enum": ["standard", "seller", "gold"] },
+        "verificationLevel": { "type": "string", "enum": ["New Seller", "Information Submitted", "Under Review", "Verified Seller", "Suspended Seller"] },
+        "verificationHistory": { "type": "array" },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "verifiedByAdmin": { "type": "string", "maxLength": 160 },
+        "suspensionReason": { "type": "string", "maxLength": 500 },
         "isGoldSeller": { "type": "boolean" },
         "rank": { "type": "number" },
         "customCommissionRate": { "type": "number" },
         "totalSales": { "type": "number" },
         "totalRevenue": { "type": "number" },
         "allowCustomerEmailView": { "type": "boolean" },
+        "manufacturerVerified": { "type": "boolean" },
+        "manufacturingSpecialties": { "type": "array" },
+        "verifiedProductionCapacity": { "type": "string", "maxLength": 200 },
+        "manufacturingCertifications": { "type": "array" },
         "lastActiveAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -113,13 +122,47 @@
         "postalCode": { "type": "string", "maxLength": 32 },
         "items": { "type": "array" },
         "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
         "shippingCost": { "type": "number" },
+        "shippingExpense": { "type": "number" },
+        "refundAmount": { "type": "number" },
         "total": { "type": "number" },
         "currencyCode": { "type": "string", "maxLength": 10 },
-        "orderStatus": { "type": "string", "enum": ["Order Received", "Under Review", "Confirmed", "Awaiting Payment", "Paid", "Processing", "Shipped", "Delivered", "Cancelled"] },
-        "paymentStatus": { "type": "string", "enum": ["Awaiting Review", "Awaiting Payment", "Payment Submitted", "Paid", "Payment Failed", "Refunded"] },
+        "orderStatus": {
+          "type": "string",
+          "enum": [
+            "New Order", "Order Received", "Under Review", "Confirmed",
+            "Awaiting Payment", "Payment Under Review", "Payment Confirmed", "Paid",
+            "Processing", "Ready for Shipment", "Shipped", "Delivered",
+            "Cancelled", "Refunded"
+          ]
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": [
+            "Awaiting Review", "Awaiting Payment", "Payment Submitted",
+            "Payment Under Review", "Payment Confirmed", "Paid",
+            "Payment Rejected", "Payment Failed", "Refunded"
+          ]
+        },
+        "paymentMethod": { "type": "string", "enum": ["payoneer_link", "bank_transfer", "card_gateway", "manual_other"] },
         "paymentInstructions": { "type": "string", "maxLength": 1000 },
         "paymentLink": { "type": "string", "maxLength": 500 },
+        "paymentReference": { "type": "string", "maxLength": 160 },
+        "paymentProofUrl": { "type": "string", "maxLength": 1000 },
+        "paymentProofNote": { "type": "string", "maxLength": 600 },
+        "paymentSubmittedAt": { "type": "string", "format": "date-time" },
+        "paymentVerifiedAt": { "type": "string", "format": "date-time" },
+        "paymentVerifiedBy": { "type": "string", "maxLength": 160 },
+        "shippingCarrier": { "type": "string", "maxLength": 100 },
+        "trackingNumber": { "type": "string", "maxLength": 120 },
+        "trackingUrl": { "type": "string", "maxLength": 500 },
+        "dispatchedAt": { "type": "string", "format": "date-time" },
+        "shippingNotes": { "type": "string", "maxLength": 1000 },
+        "statusHistory": { "type": "array" },
+        "fraudFlags": { "type": "array" },
+        "fraudScore": { "type": "number" },
+        "flaggedForReview": { "type": "boolean" },
         "internalNotes": { "type": "string", "maxLength": 1000 },
         "emailNotificationStatus": { "type": "string", "maxLength": 200 },
         "whatsappNotificationStatus": { "type": "string", "maxLength": 200 },
@@ -141,6 +184,10 @@
         "total": { "type": "number" },
         "currencyCode": { "type": "string", "maxLength": 10 },
         "destinationSummary": { "type": "string", "maxLength": 160 },
+        "shippingCarrier": { "type": "string", "maxLength": 100 },
+        "trackingNumber": { "type": "string", "maxLength": 120 },
+        "trackingUrl": { "type": "string", "maxLength": 500 },
+        "dispatchedAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["orderNumber", "emailHash", "orderStatus", "paymentStatus", "total", "updatedAt"]
@@ -169,6 +216,9 @@
         "orderStatus": { "type": "string", "maxLength": 40 },
         "paymentStatus": { "type": "string", "maxLength": 40 },
         "sellerPreparationConfirmed": { "type": "boolean" },
+        "shippingCarrier": { "type": "string", "maxLength": 100 },
+        "trackingNumber": { "type": "string", "maxLength": 120 },
+        "dispatchedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -214,7 +264,7 @@
     },
     "Review": {
       "title": "Review",
-      "description": "Customer product review linked to a product",
+      "description": "Verified customer product review linked to a product and order with Admin moderation support",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -223,18 +273,80 @@
         "authorName": { "type": "string", "maxLength": 80 },
         "rating": { "type": "number" },
         "comment": { "type": "string", "maxLength": 1000 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "reviewKey": { "type": "string", "maxLength": 160 },
+        "photos": { "type": "array" },
         "verifiedPurchase": { "type": "boolean" },
+        "moderationStatus": { "type": "string", "enum": ["approved", "hidden", "flagged"] },
+        "moderationNote": { "type": "string", "maxLength": 500 },
+        "moderatedAt": { "type": "string", "format": "date-time" },
+        "moderatedBy": { "type": "string", "maxLength": 160 },
+        "reportCount": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "productId", "authorUid", "authorName", "rating", "comment", "createdAt"]
     },
+    "ReviewReport": {
+      "title": "ReviewReport",
+      "description": "Customer report flagging potentially abusive, misleading, or fake product review for Admin moderation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "reviewId": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "reviewAuthorName": { "type": "string", "maxLength": 80 },
+        "reviewCommentExcerpt": { "type": "string", "maxLength": 300 },
+        "reporterUid": { "type": "string", "maxLength": 128 },
+        "reporterEmail": { "type": "string", "maxLength": 160 },
+        "reason": { "type": "string", "enum": ["spam", "fake_review", "offensive", "misleading", "other"] },
+        "details": { "type": "string", "maxLength": 800 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "dismissed"] },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "resolvedBy": { "type": "string", "maxLength": 160 },
+        "resolvedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reviewId", "productId", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "SecurityEvent": {
+      "title": "SecurityEvent",
+      "description": "Genuine fraud, suspicious order/payment attempt, unauthorized access, or blocked upload alert logged for Admin monitoring",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "failed_login", "unauthorized_access", "duplicate_order", "suspicious_order",
+            "invalid_payment_reference", "duplicate_payment_reference", "blocked_file_upload",
+            "unauthorized_seller_edit", "review_reported", "seller_status_changed"
+          ]
+        },
+        "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+        "summary": { "type": "string", "maxLength": 400 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "targetType": { "type": "string", "maxLength": 64 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "metadataSummary": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["open", "investigating", "resolved", "dismissed"] },
+        "resolvedBy": { "type": "string", "maxLength": 160 },
+        "resolvedAt": { "type": "string", "format": "date-time" },
+        "resolutionNote": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "eventType", "severity", "summary", "status", "createdAt"]
+    },
     "MarketplaceSettings": {
       "title": "MarketplaceSettings",
-      "description": "Admin-configurable shipping, currencies, commissions, approval policy, banners, and support settings",
+      "description": "Admin-configurable shipping, custom manufacturing categories, currencies, commissions, Trust Center policies, approval policy, banners, and support settings",
       "type": "object",
       "properties": {
         "freeShippingThreshold": { "type": "number" },
         "standardShippingFee": { "type": "number" },
+        "countryShippingRates": { "type": "object" },
+        "customManufacturingCategories": { "type": "array" },
         "defaultCurrency": { "type": "string", "maxLength": 10 },
         "currencies": { "type": "array" },
         "commissionRates": { "type": "object" },
@@ -256,9 +368,130 @@
         "socialLinks": { "type": "object" },
         "aiSupport": { "type": "object" },
         "messageTemplates": { "type": "object" },
+        "trustPages": { "type": "object" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["freeShippingThreshold", "standardShippingFee", "defaultCurrency", "commissionRates"]
+    },
+    "ManufacturingRequest": {
+      "title": "ManufacturingRequest",
+      "description": "Custom clothing manufacturing quote request, wholesale order request, sample tracking, quotation lifecycle, and 9-step production state",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requestNumber": { "type": "string", "maxLength": 40 },
+        "requestKind": { "type": "string", "enum": ["custom_quote", "wholesale_order", "sample_request"] },
+        "wholesaleOrderType": { "type": "string", "enum": ["small_wholesale", "medium_wholesale", "large_bulk", "retailer", "brand_owner", "sports_team", "repeat_order"] },
+        "customerUid": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "businessName": { "type": "string", "maxLength": 160 },
+        "customerEmail": { "type": "string", "maxLength": 160 },
+        "emailHash": { "type": "string", "maxLength": 128 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "productCategory": { "type": "string", "maxLength": 100 },
+        "productName": { "type": "string", "maxLength": 160 },
+        "requiredQuantity": { "type": "number" },
+        "quantityLabel": { "type": "string", "maxLength": 80 },
+        "sizeBreakdown": { "type": "string", "maxLength": 600 },
+        "customMeasurements": { "type": "object" },
+        "colorPreferences": { "type": "string", "maxLength": 300 },
+        "fabricType": { "type": "string", "maxLength": 200 },
+        "fabricWeightGsm": { "type": "string", "maxLength": 64 },
+        "logoPrintingDetails": { "type": "string", "maxLength": 500 },
+        "embroideryDetails": { "type": "string", "maxLength": 500 },
+        "packagingDetails": { "type": "string", "maxLength": 500 },
+        "targetPricePerPieceUsd": { "type": "number" },
+        "deliveryCountry": { "type": "string", "maxLength": 80 },
+        "requiredDeliveryDate": { "type": "string", "maxLength": 64 },
+        "additionalInstructions": { "type": "string", "maxLength": 2500 },
+        "attachments": { "type": "array" },
+        "assignedSellerId": { "type": "string", "maxLength": 128 },
+        "assignedSellerOwnerUid": { "type": "string", "maxLength": 128 },
+        "assignedSellerName": { "type": "string", "maxLength": 120 },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Request Received", "Under Review", "Quotation Sent", "Customer Approved",
+            "Quotation Rejected", "Order Created", "Payment Review", "In Production",
+            "Quality Inspection", "Ready for Dispatch", "Shipped", "Completed", "Cancelled"
+          ]
+        },
+        "quotation": { "type": "object" },
+        "quotationHistory": { "type": "array" },
+        "linkedOrderId": { "type": "string", "maxLength": 128 },
+        "linkedOrderNumber": { "type": "string", "maxLength": 40 },
+        "sampleOrder": { "type": "object" },
+        "production": { "type": "object" },
+        "qualityInspectionSummary": { "type": "object" },
+        "activityHistory": { "type": "array" },
+        "emailNotificationStatus": { "type": "string", "maxLength": 200 },
+        "whatsappNotificationStatus": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "requestNumber", "requestKind", "customerName", "customerEmail", "productCategory", "productName", "requiredQuantity", "deliveryCountry", "status", "createdAt", "updatedAt"]
+    },
+    "ManufacturingInternalNote": {
+      "title": "ManufacturingInternalNote",
+      "description": "Private internal factory and cost notes strictly isolated from customer reads",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "maxLength": 128 },
+        "assignedSellerOwnerUid": { "type": "string", "maxLength": 128 },
+        "internalFactoryNotes": { "type": "string", "maxLength": 3000 },
+        "costNotes": { "type": "string", "maxLength": 1000 },
+        "updatedByEmail": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestId", "internalFactoryNotes", "updatedByEmail", "updatedAt"]
+    },
+    "ManufacturingTracking": {
+      "title": "ManufacturingTracking",
+      "description": "Publicly queryable by exact requestNumber + emailHash without exposing PII or internal notes",
+      "type": "object",
+      "properties": {
+        "requestNumber": { "type": "string", "maxLength": 40 },
+        "emailHash": { "type": "string", "maxLength": 128 },
+        "requestKind": { "type": "string", "maxLength": 40 },
+        "productName": { "type": "string", "maxLength": 160 },
+        "productCategory": { "type": "string", "maxLength": 100 },
+        "requiredQuantity": { "type": "number" },
+        "status": { "type": "string", "maxLength": 64 },
+        "assignedSellerName": { "type": "string", "maxLength": 120 },
+        "sampleStage": { "type": "string", "maxLength": 64 },
+        "productionStage": { "type": "string", "maxLength": 64 },
+        "estimatedCompletionDate": { "type": "string", "maxLength": 64 },
+        "qcPassed": { "type": "boolean" },
+        "qcInspectedAt": { "type": "string", "maxLength": 64 },
+        "linkedOrderNumber": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestNumber", "emailHash", "requestKind", "productName", "status", "updatedAt"]
+    },
+    "QualityInspection": {
+      "title": "QualityInspection",
+      "description": "10-point verified garment quality control inspection record with inspection photos",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "requestId": { "type": "string", "maxLength": 128 },
+        "requestNumber": { "type": "string", "maxLength": 40 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "sellerId": { "type": "string", "maxLength": 128 },
+        "assignedSellerOwnerUid": { "type": "string", "maxLength": 128 },
+        "checklist": { "type": "array" },
+        "defectsFound": { "type": "string", "maxLength": 1500 },
+        "correctiveAction": { "type": "string", "maxLength": 1500 },
+        "inspectionPhotos": { "type": "array" },
+        "passedOverall": { "type": "boolean" },
+        "inspectorUid": { "type": "string", "maxLength": 128 },
+        "inspectorName": { "type": "string", "maxLength": 120 },
+        "inspectedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "checklist", "passedOverall", "inspectorUid", "inspectorName", "inspectedAt", "createdAt", "updatedAt"]
     },
     "Inquiry": {
       "title": "Inquiry",
@@ -294,12 +527,12 @@
     },
     "AdminAuditLog": {
       "title": "AdminAuditLog",
-      "description": "Immutable administrator audit trail for seller moderation, ranking, commission, product approval, and payout actions",
+      "description": "Immutable administrator audit trail for seller moderation, ranking, commission, product approval, payout, and manufacturing actions",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "action": { "type": "string", "maxLength": 120 },
-        "targetType": { "type": "string", "enum": ["seller", "product", "payout", "order", "settings"] },
+        "targetType": { "type": "string", "enum": ["seller", "product", "payout", "order", "settings", "manufacturing", "quality_inspection", "review", "security", "trust"] },
         "targetId": { "type": "string", "maxLength": 128 },
         "targetLabel": { "type": "string", "maxLength": 160 },
         "details": { "type": "string", "maxLength": 1000 },
@@ -376,7 +609,7 @@
     },
     "/sellers/{sellerId}": {
       "schema": { "$ref": "#/entities/Seller" },
-      "description": "Public seller store metadata without PII"
+      "description": "Public seller store and manufacturer metadata without PII"
     },
     "/sellers/{sellerId}/private/contact": {
       "schema": { "$ref": "#/entities/SellerPrivate" },
@@ -404,11 +637,35 @@
     },
     "/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/Review" },
-      "description": "Verified customer product reviews"
+      "description": "Verified customer product reviews with moderation"
+    },
+    "/reviewReports/{reportId}": {
+      "schema": { "$ref": "#/entities/ReviewReport" },
+      "description": "Customer-submitted review reports queued for Admin moderation"
+    },
+    "/securityEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/SecurityEvent" },
+      "description": "Admin-isolated fraud, unauthorized access, and upload rejection security logs"
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/MarketplaceSettings" },
-      "description": "Admin-configurable store settings"
+      "description": "Admin-configurable store, Trust Center, and custom manufacturing settings"
+    },
+    "/manufacturingRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/ManufacturingRequest" },
+      "description": "Custom manufacturing quotes, wholesale order requests, samples, and 9-step production state"
+    },
+    "/manufacturingRequests/{requestId}/internal/notes": {
+      "schema": { "$ref": "#/entities/ManufacturingInternalNote" },
+      "description": "Admin and assigned manufacturer internal factory notes isolated from customers"
+    },
+    "/manufacturingTracking/{requestNumber}": {
+      "schema": { "$ref": "#/entities/ManufacturingTracking" },
+      "description": "Non-PII manufacturing and wholesale milestone tracking keyed by requestNumber"
+    },
+    "/qualityInspections/{inspectionId}": {
+      "schema": { "$ref": "#/entities/QualityInspection" },
+      "description": "10-point verified garment quality control inspection reports and photos"
     },
     "/inquiries/{inquiryId}": {
       "schema": { "$ref": "#/entities/Inquiry" },

@@ -19,7 +19,7 @@ import SEO from '../components/SEO';
 
 export const SellerStorefront: React.FC = () => {
   const { showName } = useParams<{ showName: string }>();
-  const { sellers, products, reviews, submitInquiry } = useStore();
+  const { sellers, products, reviews, qualityInspections, submitInquiry } = useStore();
 
   const [quoteName, setQuoteName] = useState('');
   const [quoteEmail, setQuoteEmail] = useState('');
@@ -57,6 +57,11 @@ export const SellerStorefront: React.FC = () => {
     const sum = sellerReviews.reduce((acc, r) => acc + r.rating, 0);
     return (sum / sellerReviews.length).toFixed(1);
   }, [sellerReviews]);
+
+  const sellerPassedQc = useMemo(() => {
+    if (!seller) return [];
+    return qualityInspections.filter((q) => q.sellerId === seller.id && q.passedOverall);
+  }, [qualityInspections, seller]);
 
   if (!seller || seller.status !== 'active') {
     return (
@@ -143,6 +148,11 @@ export const SellerStorefront: React.FC = () => {
             )}
             <div>
               <div className="flex flex-wrap items-center gap-2 mb-2">
+                {seller.manufacturerVerified && (
+                  <span className="inline-flex items-center gap-1 text-emerald-300 text-xs font-bold uppercase tracking-widest">
+                    <CheckCircle2 size={14} /> Verified Manufacturer
+                  </span>
+                )}
                 {seller.isGoldSeller ? (
                   <span className="inline-flex items-center gap-1 text-[#FBBF24] text-xs font-bold uppercase tracking-widest">
                     <Award size={14} /> Gold Seller Storefront
@@ -232,11 +242,30 @@ export const SellerStorefront: React.FC = () => {
             </div>
             <div>
               <div className="font-bold uppercase tracking-wider text-gray-500 mb-1">
-                Capabilities
+                Capabilities &amp; Verification
               </div>
-              <div className="text-gray-700">
-                {seller.customizationCapabilities ||
-                  'Verified export quality control coordinated via W LORD MARKET Admin'}
+              <div className="text-gray-700 space-y-1">
+                <p>
+                  {seller.customizationCapabilities ||
+                    'Custom manufacturing & wholesale production coordinated via W LORD MARKET Admin'}
+                </p>
+                {seller.verifiedProductionCapacity && (
+                  <p>
+                    <strong>Verified Capacity:</strong> {seller.verifiedProductionCapacity}
+                  </p>
+                )}
+                {seller.manufacturingCertifications &&
+                  seller.manufacturingCertifications.length > 0 && (
+                    <p>
+                      <strong>Certifications:</strong>{' '}
+                      {seller.manufacturingCertifications.join(', ')}
+                    </p>
+                  )}
+                {sellerPassedQc.length > 0 && (
+                  <p className="text-emerald-700 font-semibold">
+                    {sellerPassedQc.length} Verified 10-Point QC Pass(es)
+                  </p>
+                )}
               </div>
             </div>
           </div>

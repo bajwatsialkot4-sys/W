@@ -29,18 +29,34 @@ import {
   CartItem,
   CurrencyCode,
   CurrencyOption,
+  CustomManufacturingCategory,
+  CustomMeasurementInput,
   CustomerProfile,
   Inquiry,
   LanguageCode,
   LanguageOption,
+  ManufacturingActivityEntry,
+  ManufacturingAttachment,
+  ManufacturingInternalNote,
+  ManufacturingQuotation,
+  ManufacturingRequest,
+  ManufacturingRequestKind,
+  ManufacturingRequestStatus,
+  ManufacturingTracking,
   MarketplaceSettings,
   Order,
   OrderStatus,
+  OrderStatusHistoryEntry,
   OrderTracking,
+  PaymentMethodType,
   PaymentStatus,
   Product,
   ProductApprovalStatus,
+  ProductionStage,
+  QualityInspection,
+  QualityInspectionChecklistItem,
   Review,
+  SampleOrderStage,
   Seller,
   SellerOrder,
   SellerPayout,
@@ -50,6 +66,7 @@ import {
   SupportConversation,
   SupportMessage,
   SupportTicketStatus,
+  WholesaleOrderType,
 } from '../types/marketplace';
 import {
   auth,
@@ -67,12 +84,26 @@ import {
 } from '../services/authUtils';
 import {
   calculateOrderCommissionBreakdown,
+  calculateShippingFeeForCountry,
   getEffectiveCommissionRate,
   isProductPubliclyVisible,
   SellerFinancialSummary,
   summarizeSellerFinancials,
 } from '../services/commissionUtils';
-import { dispatchOrderNotifications } from '../services/notifications';
+import {
+  dispatchManufacturingNotification,
+  dispatchOrderLifecycleNotification,
+  dispatchOrderNotifications,
+  OrderNotificationStage,
+} from '../services/notifications';
+import {
+  buildUnpaidOrderFromAcceptedQuotation,
+  calculateQuotationTotalUsd,
+  canAcceptQuotation,
+  evaluateQcOverallPassed,
+  generateManufacturingRequestNumber,
+  toManufacturingTrackingSummary,
+} from '../services/manufacturingUtils';
 import { captureUtmParams, trackGa4Event } from '../services/marketingUtils';
 import {
   DEFAULT_CURRENCIES,
@@ -161,6 +192,7 @@ export interface CheckoutInput {
   city: string;
   address: string;
   postalCode: string;
+  paymentMethod?: PaymentMethodType;
 }
 
 export interface RegisterSellerInput {
@@ -201,6 +233,8 @@ export interface StoreContextValue {
   supportConversations: SupportConversation[];
   analyticsEvents: AnalyticsEvent[];
   reviews: Review[];
+  manufacturingRequests: ManufacturingRequest[];
+  qualityInspections: QualityInspection[];
   settings: MarketplaceSettings;
   cart: CartItem[];
   cartCount: number;
@@ -235,6 +269,7 @@ export interface StoreContextValue {
   removeFromCart: (productId: string, selectedSize: string, selectedColor: string) => void;
   clearCart: () => void;
   searchProducts: (queryTerm: string, categoryFilter?: string) => Product[];
+  getShippingFeeForCountry: (country?: string) => number;
   getCommissionRateForSeller: (sellerId: string) => number;
   getSellerFinancials: (sellerId: string) => SellerFinancialSummary;
   placeOrder: (
@@ -280,8 +315,41 @@ export interface StoreContextValue {
   seedCatalogToCloud: () => Promise<number>;
   updateOrderAdmin: (
     orderId: string,
-    updates: Partial<Order>
-  ) => Promise<void>;
+    updates: Partial<Order>,
+    options?: { note?: string; notifyStage?: OrderNotificationStage }
+  ) => Promise<{ emailNotificationStatus?: string; whatsappShareUrl?: string } | void>;
+  submitCustomerPaymentProof: (
+    orderId: string,
+    payload: {
+      paymentMethod: PaymentMethodType;
+      paymentReference: string;
+      paymentProofUrl?: string;
+      paymentProofNote?: string;
+    }
+  ) => Promise<{ emailNotificationStatus: string; whatsappShareUrl?: string }>;
+  verifyOrderPaymentAdmin: (
+    orderId: string,
+    decision: 'confirm' | 'reject',
+    note?: string
+  ) => Promise<{ emailNotificationStatus?: string; whatsappShareUrl?: string }>;
+  updateOrderShippingAdmin: (
+    orderId: string,
+    payload: {
+      shippingCarrier: string;
+      trackingNumber: string;
+      trackingUrl?: string;
+      dispatchedAt?: string;
+      shippingNotes?: string;
+      shippingExpense?: number;
+      orderStatus?: OrderStatus;
+      notifyCustomer?: boolean;
+    }
+  ) => Promise<{ emailNotificationStatus?: string; whatsappShareUrl?: string }>;
+  issueOrderRefundAdmin: (
+    orderId: string,
+    refundAmount: number,
+    note?: string
+  ) => Promise<{ emailNotificationStatus?: string; whatsappShareUrl?: string }>;
   deleteOrderAdmin: (orderId: string) => Promise<void>;
   updateSellerAdmin: (
     sellerId: string,
@@ -337,6 +405,103 @@ export interface StoreContextValue {
     inquiryId: string,
     payload: { supportStatus: SupportTicketStatus; adminReply: string }
   ) => Promise<void>;
+  submitManufacturingRequest: (payload: {
+    requestKind: ManufacturingRequestKind;
+    wholesaleOrderType?: WholesaleOrderType;
+    customerName: string;
+    businessName?: string;
+    customerEmail: string;
+    customerPhone?: string;
+    productCategory: string;
+    productName: string;
+    requiredQuantity: number;
+    quantityLabel?: string;
+    sizeBreakdown: string;
+    customMeasurements?: CustomMeasurementInput;
+    colorPreferences: string;
+    fabricType?: string;
+    fabricWeightGsm?: string;
+    logoPrintingDetails?: string;
+    embroideryDetails?: string;
+    packagingDetails?: string;
+    targetPricePerPieceUsd?: number;
+    deliveryCountry: string;
+    requiredDeliveryDate?: string;
+    additionalInstructions: string;
+    attachments: ManufacturingAttachment[];
+    requestSample?: boolean;
+  }) => Promise<{ request: ManufacturingRequest; whatsappShareUrl?: string }>;
+  trackManufacturingByNumberAndEmail: (
+    requestNumber: string,
+    email: string
+  ) => Promise<ManufacturingTracking | null>;
+  assignManufacturerAdmin: (
+    requestId: string,
+    seller: Seller
+  ) => Promise<void>;
+  updateManufacturingStatusAdmin: (
+    requestId: string,
+    status: ManufacturingRequestStatus,
+    note?: string
+  ) => Promise<void>;
+  saveManufacturingQuotation: (
+    requestId: string,
+    payload: {
+      unitPriceUsd: number;
+      moq: number;
+      sampleCostUsd: number;
+      customizationCostUsd: number;
+      packagingCostUsd: number;
+      shippingEstimateUsd: number;
+      productionTimeEstimate: string;
+      expiryDate: string;
+      termsAndConditions: string;
+      note?: string;
+    }
+  ) => Promise<{ quotation: ManufacturingQuotation; whatsappShareUrl?: string }>;
+  respondToQuotationCustomer: (
+    requestId: string,
+    decision: 'accepted' | 'rejected',
+    note?: string
+  ) => Promise<{ order?: Order; whatsappShareUrl?: string }>;
+  updateSampleOrder: (
+    requestId: string,
+    payload: {
+      stage?: SampleOrderStage;
+      samplePriceUsd?: number;
+      sampleCarrier?: string;
+      sampleTrackingNumber?: string;
+      customerFeedback?: string;
+    }
+  ) => Promise<{ whatsappShareUrl?: string } | void>;
+  updateProductionProgress: (
+    requestId: string,
+    payload: {
+      currentStage: ProductionStage;
+      estimatedCompletionDate?: string;
+      publicUpdateNote?: string;
+    }
+  ) => Promise<{ whatsappShareUrl?: string } | void>;
+  getManufacturingInternalNote: (
+    requestId: string
+  ) => Promise<ManufacturingInternalNote | null>;
+  saveManufacturingInternalNote: (
+    requestId: string,
+    payload: { internalFactoryNotes: string; costNotes?: string }
+  ) => Promise<void>;
+  submitQualityInspection: (payload: {
+    requestId?: string;
+    orderId?: string;
+    productId?: string;
+    sellerId?: string;
+    checklist: QualityInspectionChecklistItem[];
+    defectsFound?: string;
+    correctiveAction?: string;
+    inspectionPhotos: string[];
+  }) => Promise<QualityInspection>;
+  updateManufacturingCategoriesAdmin: (
+    categories: CustomManufacturingCategory[]
+  ) => Promise<void>;
 }
 
 const StoreContext = createContext<StoreContextValue | undefined>(undefined);
@@ -357,6 +522,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [supportConversations, setSupportConversations] = useState<SupportConversation[]>([]);
   const [analyticsEvents, setAnalyticsEvents] = useState<AnalyticsEvent[]>([]);
   const [reviews, setReviews] = useState<Review[]>([]);
+  const [manufacturingRequests, setManufacturingRequests] = useState<ManufacturingRequest[]>([]);
+  const [qualityInspections, setQualityInspections] = useState<QualityInspection[]>([]);
   const [settings, setSettings] = useState<MarketplaceSettings>(DEFAULT_MARKETPLACE_SETTINGS);
 
   const [cart, setCart] = useState<CartItem[]>(loadStoredCart);
@@ -490,6 +657,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setSettings({
             ...DEFAULT_MARKETPLACE_SETTINGS,
             ...data,
+            countryShippingRates:
+              data.countryShippingRates && typeof data.countryShippingRates === 'object'
+                ? data.countryShippingRates
+                : DEFAULT_MARKETPLACE_SETTINGS.countryShippingRates,
             currencies:
               Array.isArray(data.currencies) && data.currencies.length > 0
                 ? data.currencies
@@ -514,6 +685,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               ...(DEFAULT_MARKETPLACE_SETTINGS.messageTemplates!),
               ...(data.messageTemplates || {}),
             },
+            customManufacturingCategories:
+              Array.isArray(data.customManufacturingCategories) &&
+              data.customManufacturingCategories.length > 0
+                ? data.customManufacturingCategories
+                : DEFAULT_MARKETPLACE_SETTINGS.customManufacturingCategories,
           });
         }
       },
@@ -522,11 +698,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     );
 
+    const unsubQc = onSnapshot(
+      query(collection(db, 'qualityInspections'), orderBy('inspectedAt', 'desc'), limit(200)),
+      (snap) => {
+        setQualityInspections(snap.docs.map((d) => ({ ...d.data(), id: d.id } as QualityInspection)));
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'qualityInspections', true);
+      }
+    );
+
     return () => {
       unsubProducts();
       unsubSellers();
       unsubReviews();
       unsubSettings();
+      unsubQc();
     };
   }, []);
 
@@ -541,6 +728,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setInquiries([]);
       setSupportConversations([]);
       setAnalyticsEvents([]);
+      setManufacturingRequests([]);
       return;
     }
 
@@ -621,6 +809,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           (err) => handleFirestoreError(err, OperationType.LIST, 'supportConversations', true)
         )
       );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'manufacturingRequests'), orderBy('createdAt', 'desc'), limit(300)),
+          (snap) => {
+            setManufacturingRequests(
+              snap.docs.map((d) => ({ ...d.data(), id: d.id } as ManufacturingRequest))
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'manufacturingRequests', true)
+        )
+      );
     } else {
       setAdminAuditLogs([]);
       // Customer's private orders
@@ -681,6 +880,73 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             setSupportConversations(list);
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'supportConversations', true)
+        )
+      );
+      // Verified customer & assigned manufacturer manufacturingRequests (merged from 3 scoped queries)
+      const scopedBuckets: {
+        byUid: ManufacturingRequest[];
+        byEmail: ManufacturingRequest[];
+        byAssignedSeller: ManufacturingRequest[];
+      } = {
+        byUid: [],
+        byEmail: [],
+        byAssignedSeller: [],
+      };
+      const syncScopedManufacturing = () => {
+        const merged = new Map<string, ManufacturingRequest>();
+        [...scopedBuckets.byUid, ...scopedBuckets.byEmail, ...scopedBuckets.byAssignedSeller].forEach(
+          (req) => merged.set(req.id, req)
+        );
+        const list = Array.from(merged.values()).sort(
+          (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
+        );
+        setManufacturingRequests(list);
+      };
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'manufacturingRequests'), where('customerUid', '==', user.uid)),
+          (snap) => {
+            scopedBuckets.byUid = snap.docs.map(
+              (d) => ({ ...d.data(), id: d.id } as ManufacturingRequest)
+            );
+            syncScopedManufacturing();
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'manufacturingRequests/uid', true)
+        )
+      );
+      if (user.email) {
+        unsubs.push(
+          onSnapshot(
+            query(
+              collection(db, 'manufacturingRequests'),
+              where('customerEmail', '==', user.email.toLowerCase())
+            ),
+            (snap) => {
+              scopedBuckets.byEmail = snap.docs.map(
+                (d) => ({ ...d.data(), id: d.id } as ManufacturingRequest)
+              );
+              syncScopedManufacturing();
+            },
+            (err) =>
+              handleFirestoreError(err, OperationType.LIST, 'manufacturingRequests/email', true)
+          )
+        );
+      }
+      unsubs.push(
+        onSnapshot(
+          query(
+            collection(db, 'manufacturingRequests'),
+            where('assignedSellerOwnerUid', '==', user.uid)
+          ),
+          (snap) => {
+            scopedBuckets.byAssignedSeller = snap.docs.map(
+              (d) => ({ ...d.data(), id: d.id } as ManufacturingRequest)
+            );
+            syncScopedManufacturing();
+          },
+          (err) =>
+            handleFirestoreError(err, OperationType.LIST, 'manufacturingRequests/seller', true)
         )
       );
     }
@@ -761,10 +1027,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [cart]
   );
 
+  const getShippingFeeForCountry = useCallback(
+    (country?: string) => {
+      if (cart.length === 0) return 0;
+      return calculateShippingFeeForCountry(country, cartSubtotal, settings);
+    },
+    [cart.length, cartSubtotal, settings]
+  );
+
   const shippingCost = useMemo(() => {
     if (cart.length === 0) return 0;
-    return cartSubtotal >= settings.freeShippingThreshold ? 0 : settings.standardShippingFee;
-  }, [cart.length, cartSubtotal, settings.freeShippingThreshold, settings.standardShippingFee]);
+    return calculateShippingFeeForCountry(undefined, cartSubtotal, settings);
+  }, [cart.length, cartSubtotal, settings]);
 
   const cartTotal = useMemo(() => cartSubtotal + shippingCost, [cartSubtotal, shippingCost]);
 
@@ -1077,37 +1351,108 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
         }
       }
+
+      // Server-side authoritative validation of unit prices, country shipping, and stock
+      let validatedPriceMap = new Map<string, number>();
+      let subtotal = Number(cartSubtotal.toFixed(2));
+      let shipping = calculateShippingFeeForCountry(input.country, subtotal, settings);
+      let discount = 0;
+      let total = Number((subtotal + shipping - discount).toFixed(2));
+
+      try {
+        const validateRes = await fetch('/api/orders/validate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            country: input.country.trim(),
+            items: cart.map((i) => ({
+              productId: i.productId,
+              name: i.name,
+              quantity: i.quantity,
+              unitPrice:
+                typeof i.salePrice === 'number' && i.salePrice > 0 && i.salePrice < i.price
+                  ? i.salePrice
+                  : i.price,
+            })),
+          }),
+        });
+
+        if (validateRes.status >= 400 && validateRes.status < 500) {
+          const errBody = (await validateRes.json().catch(() => ({}))) as { message?: string };
+          throw new Error(errBody.message || 'Order validation failed. Please review your cart.');
+        }
+
+        if (validateRes.ok) {
+          const validated = (await validateRes.json()) as {
+            valid?: boolean;
+            items?: Array<{ productId: string; unitPrice: number }>;
+            subtotal?: number;
+            shippingCost?: number;
+            discount?: number;
+            total?: number;
+          };
+          if (validated.valid && Array.isArray(validated.items)) {
+            validated.items.forEach((vi) => {
+              if (vi.productId && typeof vi.unitPrice === 'number') {
+                validatedPriceMap.set(vi.productId, vi.unitPrice);
+              }
+            });
+            if (typeof validated.subtotal === 'number') subtotal = validated.subtotal;
+            if (typeof validated.shippingCost === 'number') shipping = validated.shippingCost;
+            if (typeof validated.discount === 'number') discount = validated.discount;
+            if (typeof validated.total === 'number') total = validated.total;
+          }
+        }
+      } catch (err) {
+        if (err instanceof Error && !/fetch|network|failed to fetch/i.test(err.message)) {
+          throw err;
+        }
+      }
+
       const orderId = createClientUuid('ord');
       const orderNumber = `WLM-${Date.now().toString(36).toUpperCase().slice(-5)}${Math.random()
         .toString(36)
         .toUpperCase()
         .slice(2, 5)}`;
       const now = new Date().toISOString();
+      const verifiedUid = user && user.emailVerified ? user.uid : '';
+      const paymentMethod: PaymentMethodType = input.paymentMethod || 'payoneer_link';
 
-      const itemsPayload = cart.map((item) => ({
-        productId: item.productId,
-        name: item.name,
-        image: item.image,
-        unitPrice:
+      const itemsPayload = cart.map((item) => {
+        const localUnit =
           typeof item.salePrice === 'number' && item.salePrice > 0 && item.salePrice < item.price
             ? item.salePrice
-            : item.price,
-        quantity: item.quantity,
-        selectedSize: item.selectedSize,
-        selectedColor: item.selectedColor,
-        sellerId: item.sellerId || 'wlord-official',
-        sellerOwnerUid: item.sellerOwnerUid || 'wlord-official',
-        sellerName: item.sellerName || 'W LORD MARKET Official',
-      }));
+            : item.price;
+        const unitPrice = validatedPriceMap.get(item.productId) ?? localUnit;
+        return {
+          productId: item.productId,
+          name: item.name,
+          image: item.image,
+          unitPrice,
+          quantity: item.quantity,
+          selectedSize: item.selectedSize,
+          selectedColor: item.selectedColor,
+          sellerId: item.sellerId || 'wlord-official',
+          sellerOwnerUid: item.sellerOwnerUid || 'wlord-official',
+          sellerName: item.sellerName || 'W LORD MARKET Official',
+        };
+      });
 
-      const subtotal = Number(cartSubtotal.toFixed(2));
-      const shipping = Number(shippingCost.toFixed(2));
-      const total = Number((subtotal + shipping).toFixed(2));
+      const initialHistory: OrderStatusHistoryEntry[] = [
+        {
+          orderStatus: 'New Order',
+          paymentStatus: 'Awaiting Payment',
+          changedByUid: verifiedUid || 'guest',
+          changedByEmail: input.customerEmail.trim().slice(0, 160),
+          note: `Order placed via checkout (${paymentMethod.replace('_', ' ')})`,
+          changedAt: now,
+        },
+      ];
 
       const baseOrder: Order = {
         id: orderId,
         orderNumber,
-        customerUid: user && user.emailVerified ? user.uid : '',
+        customerUid: verifiedUid,
         customerName: input.customerName.trim().slice(0, 120),
         customerEmail: input.customerEmail.trim().slice(0, 160),
         customerPhone: input.customerPhone.trim().slice(0, 40),
@@ -1117,11 +1462,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         postalCode: input.postalCode.trim().slice(0, 32),
         items: itemsPayload,
         subtotal,
+        discount,
         shippingCost: shipping,
         total,
         currencyCode: 'USD',
-        orderStatus: 'Order Received',
-        paymentStatus: 'Awaiting Review',
+        orderStatus: 'New Order',
+        paymentStatus: 'Awaiting Payment',
+        paymentMethod,
+        statusHistory: initialHistory,
         createdAt: now,
         updatedAt: now,
       };
@@ -1137,8 +1485,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const trackingDoc: OrderTracking = {
         orderNumber,
         emailHash,
-        orderStatus: 'Order Received',
-        paymentStatus: 'Awaiting Review',
+        orderStatus: 'New Order',
+        paymentStatus: 'Awaiting Payment',
         itemCount: itemsPayload.reduce((acc, i) => acc + i.quantity, 0),
         total,
         currencyCode: 'USD',
@@ -1191,8 +1539,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             refundAdjustment: 0,
             sellerEarnings: breakdown.netSellerEarnings,
             adminEarnings: breakdown.netAdminEarnings,
-            orderStatus: 'Order Received',
-            paymentStatus: 'Awaiting Review',
+            orderStatus: 'New Order',
+            paymentStatus: 'Awaiting Payment',
             sellerPreparationConfirmed: false,
             createdAt: now,
             updatedAt: now,
@@ -1212,7 +1560,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       });
       return { order: orderDoc, whatsappShareUrl: notif.whatsappShareUrl };
     },
-    [cart, products, cartSubtotal, shippingCost, user, settings.supportWhatsapp, getCommissionRateForSeller, clearCart, trackAnalyticsEvent]
+    [cart, products, cartSubtotal, settings, user, getCommissionRateForSeller, clearCart, trackAnalyticsEvent]
   );
 
   const trackOrderByNumberAndEmail = useCallback(
@@ -1480,6 +1828,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       delete safePublic.customCommissionRate;
       delete safePublic.allowCustomerEmailView;
       delete safePublic.rank;
+      delete safePublic.manufacturerVerified;
+      delete safePublic.verifiedProductionCapacity;
+      delete safePublic.manufacturingCertifications;
 
       const safePrivate: Partial<SellerPrivate> | undefined = privateUpdates
         ? { ...privateUpdates }
@@ -1699,26 +2050,105 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [isAdmin, settings]);
 
   const updateOrderAdmin = useCallback(
-    async (orderId: string, updates: Partial<Order>) => {
+    async (
+      orderId: string,
+      updates: Partial<Order>,
+      options?: { note?: string; notifyStage?: OrderNotificationStage }
+    ): Promise<{ emailNotificationStatus?: string; whatsappShareUrl?: string } | void> => {
       if (!isAdmin) throw new Error('Admin privileges required.');
       const now = new Date().toISOString();
       const targetOrder = orders.find((o) => o.id === orderId);
       const safeUpdates: Partial<Order> = { ...updates };
+
       if (typeof safeUpdates.paymentLink === 'string') {
         const trimmedLink = safeUpdates.paymentLink.trim();
         safeUpdates.paymentLink = trimmedLink ? sanitizeSafeUrl(trimmedLink) : '';
       }
+      if (typeof safeUpdates.paymentProofUrl === 'string') {
+        const trimmedProof = safeUpdates.paymentProofUrl.trim();
+        safeUpdates.paymentProofUrl = trimmedProof ? sanitizeSafeUrl(trimmedProof, true) : '';
+      }
+      if (typeof safeUpdates.trackingUrl === 'string') {
+        const trimmedTrack = safeUpdates.trackingUrl.trim();
+        safeUpdates.trackingUrl = trimmedTrack ? sanitizeSafeUrl(trimmedTrack) : '';
+      }
+
+      // Append audit statusHistory entry whenever orderStatus or paymentStatus changes
+      const nextStatus = safeUpdates.orderStatus || targetOrder?.orderStatus || 'New Order';
+      const nextPayment = safeUpdates.paymentStatus || targetOrder?.paymentStatus || 'Awaiting Payment';
+      const statusChanged =
+        (safeUpdates.orderStatus && safeUpdates.orderStatus !== targetOrder?.orderStatus) ||
+        (safeUpdates.paymentStatus && safeUpdates.paymentStatus !== targetOrder?.paymentStatus) ||
+        Boolean(options?.note);
+
+      if (targetOrder && statusChanged && !safeUpdates.statusHistory) {
+        const prevHistory = Array.isArray(targetOrder.statusHistory)
+          ? targetOrder.statusHistory
+          : [];
+        const entry: OrderStatusHistoryEntry = {
+          orderStatus: nextStatus,
+          paymentStatus: nextPayment,
+          changedByUid: user?.uid || 'admin',
+          changedByEmail: user?.email || 'ukusa2439@gmail.com',
+          ...(options?.note?.trim() ? { note: options.note.trim().slice(0, 300) } : {}),
+          changedAt: now,
+        };
+        safeUpdates.statusHistory = [...prevHistory, entry].slice(-50);
+      }
+
+      let notifResult:
+        | { emailNotificationStatus?: string; whatsappShareUrl?: string }
+        | undefined;
+      if (targetOrder && options?.notifyStage) {
+        const mergedForNotif: Order = { ...targetOrder, ...safeUpdates };
+        const res = await dispatchOrderLifecycleNotification(
+          options.notifyStage,
+          mergedForNotif,
+          settings.supportWhatsapp,
+          settings,
+          options.note ? { note: options.note } : undefined
+        );
+        safeUpdates.emailNotificationStatus = res.emailNotificationStatus.slice(0, 200);
+        safeUpdates.whatsappNotificationStatus = res.whatsappNotificationStatus.slice(0, 200);
+        notifResult = {
+          emailNotificationStatus: res.emailNotificationStatus,
+          whatsappShareUrl: res.whatsappShareUrl,
+        };
+      }
+
+      const trackingFieldsChanged =
+        Boolean(safeUpdates.orderStatus) ||
+        Boolean(safeUpdates.paymentStatus) ||
+        typeof safeUpdates.shippingCarrier === 'string' ||
+        typeof safeUpdates.trackingNumber === 'string' ||
+        typeof safeUpdates.trackingUrl === 'string' ||
+        typeof safeUpdates.dispatchedAt === 'string' ||
+        typeof safeUpdates.total === 'number';
+
       try {
         const batch = writeBatch(db);
         batch.update(doc(db, 'orders', orderId), { ...safeUpdates, updatedAt: now });
 
-        if (targetOrder && (safeUpdates.orderStatus || safeUpdates.paymentStatus)) {
+        if (targetOrder && trackingFieldsChanged) {
           const trackingRef = doc(db, 'orderTracking', targetOrder.orderNumber);
           const trackingSnap = await getDoc(trackingRef);
           if (trackingSnap.exists()) {
             batch.update(trackingRef, {
               ...(safeUpdates.orderStatus ? { orderStatus: safeUpdates.orderStatus } : {}),
               ...(safeUpdates.paymentStatus ? { paymentStatus: safeUpdates.paymentStatus } : {}),
+              ...(typeof safeUpdates.total === 'number' ? { total: safeUpdates.total } : {}),
+              ...(typeof safeUpdates.shippingCarrier === 'string'
+                ? { shippingCarrier: safeUpdates.shippingCarrier }
+                : {}),
+              ...(typeof safeUpdates.trackingNumber === 'string'
+                ? { trackingNumber: safeUpdates.trackingNumber }
+                : {}),
+              ...(typeof safeUpdates.trackingUrl === 'string'
+                ? { trackingUrl: safeUpdates.trackingUrl }
+                : {}),
+              ...(typeof safeUpdates.dispatchedAt === 'string'
+                ? { dispatchedAt: safeUpdates.dispatchedAt }
+                : {}),
               updatedAt: now,
             });
           }
@@ -1731,17 +2161,275 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               batch.update(splitRef, {
                 ...(safeUpdates.orderStatus ? { orderStatus: safeUpdates.orderStatus } : {}),
                 ...(safeUpdates.paymentStatus ? { paymentStatus: safeUpdates.paymentStatus } : {}),
+                ...(typeof safeUpdates.shippingCarrier === 'string'
+                  ? { shippingCarrier: safeUpdates.shippingCarrier }
+                  : {}),
+                ...(typeof safeUpdates.trackingNumber === 'string'
+                  ? { trackingNumber: safeUpdates.trackingNumber }
+                  : {}),
+                ...(typeof safeUpdates.dispatchedAt === 'string'
+                  ? { dispatchedAt: safeUpdates.dispatchedAt }
+                  : {}),
                 updatedAt: now,
               });
             }
           }
         }
         await batch.commit();
+
+        if (targetOrder && statusChanged) {
+          await logAdminAction({
+            action: `order_updated_${sanitizeId(nextStatus)}`,
+            targetType: 'order',
+            targetId: orderId,
+            targetLabel: targetOrder.orderNumber,
+            details: `${nextStatus} / ${nextPayment}${options?.note ? ` — ${options.note}` : ''}`,
+          });
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
       }
+      return notifResult;
     },
-    [isAdmin, orders, sellerOrders]
+    [isAdmin, orders, sellerOrders, user, settings, logAdminAction]
+  );
+
+  const submitCustomerPaymentProof = useCallback(
+    async (
+      orderId: string,
+      payload: {
+        paymentMethod: PaymentMethodType;
+        paymentReference: string;
+        paymentProofUrl?: string;
+        paymentProofNote?: string;
+      }
+    ): Promise<{ emailNotificationStatus: string; whatsappShareUrl?: string }> => {
+      if (!user || !user.emailVerified) {
+        throw new Error('Please sign in with Google to submit payment details.');
+      }
+      const targetOrder = orders.find((o) => o.id === orderId);
+      if (!targetOrder) {
+        throw new Error('Order could not be found.');
+      }
+      if (targetOrder.customerUid !== user.uid && !isAdmin) {
+        throw new Error('Only the verified order owner can submit payment confirmation.');
+      }
+
+      const reference = payload.paymentReference.trim().slice(0, 160);
+      if (reference.length < 3) {
+        throw new Error('Please enter a valid payment reference / transaction ID (min 3 characters).');
+      }
+
+      const safeProofUrl = payload.paymentProofUrl?.trim()
+        ? sanitizeSafeUrl(payload.paymentProofUrl.trim(), true).slice(0, 1000)
+        : '';
+      if (payload.paymentProofUrl?.trim() && !safeProofUrl) {
+        throw new Error('Payment proof URL must be a valid https:// or http:// link.');
+      }
+
+      const now = new Date().toISOString();
+      const prevHistory = Array.isArray(targetOrder.statusHistory)
+        ? targetOrder.statusHistory
+        : [];
+      const historyEntry: OrderStatusHistoryEntry = {
+        orderStatus: 'Payment Under Review',
+        paymentStatus: 'Payment Submitted',
+        changedByUid: user.uid,
+        changedByEmail: (user.email || targetOrder.customerEmail || '').slice(0, 160),
+        note: `Customer submitted payment ref "${reference}" via ${payload.paymentMethod.replace('_', ' ')}`,
+        changedAt: now,
+      };
+
+      const updateFields: Partial<Order> = {
+        paymentMethod: payload.paymentMethod,
+        paymentReference: reference,
+        ...(safeProofUrl ? { paymentProofUrl: safeProofUrl } : {}),
+        ...(payload.paymentProofNote?.trim()
+          ? { paymentProofNote: payload.paymentProofNote.trim().slice(0, 600) }
+          : {}),
+        paymentSubmittedAt: now,
+        paymentStatus: 'Payment Submitted',
+        orderStatus: 'Payment Under Review',
+        statusHistory: [...prevHistory, historyEntry].slice(-50),
+        updatedAt: now,
+      };
+
+      try {
+        await updateDoc(doc(db, 'orders', orderId), updateFields);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
+      }
+
+      const mergedOrder: Order = { ...targetOrder, ...updateFields };
+      const notif = await dispatchOrderLifecycleNotification(
+        'paymentSubmitted',
+        mergedOrder,
+        settings.supportWhatsapp,
+        settings
+      );
+
+      return {
+        emailNotificationStatus: notif.emailNotificationStatus,
+        whatsappShareUrl: notif.whatsappShareUrl,
+      };
+    },
+    [user, isAdmin, orders, settings]
+  );
+
+  const verifyOrderPaymentAdmin = useCallback(
+    async (
+      orderId: string,
+      decision: 'confirm' | 'reject',
+      note?: string
+    ): Promise<{ emailNotificationStatus?: string; whatsappShareUrl?: string }> => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const now = new Date().toISOString();
+      if (decision === 'confirm') {
+        const res = await updateOrderAdmin(
+          orderId,
+          {
+            paymentStatus: 'Payment Confirmed',
+            orderStatus: 'Payment Confirmed',
+            paymentVerifiedAt: now,
+            paymentVerifiedBy: (user?.email || 'ukusa2439@gmail.com').slice(0, 160),
+          },
+          {
+            note: note?.trim() || 'Admin verified funds received',
+            notifyStage: 'paymentReceived',
+          }
+        );
+        return res || {};
+      }
+      const res = await updateOrderAdmin(
+        orderId,
+        {
+          paymentStatus: 'Payment Rejected',
+          orderStatus: 'Awaiting Payment',
+        },
+        {
+          note: note?.trim() || 'Payment reference could not be verified — please re-submit',
+          notifyStage: 'paymentRejected',
+        }
+      );
+      return res || {};
+    },
+    [isAdmin, user, updateOrderAdmin]
+  );
+
+  const updateOrderShippingAdmin = useCallback(
+    async (
+      orderId: string,
+      payload: {
+        shippingCarrier: string;
+        trackingNumber: string;
+        trackingUrl?: string;
+        dispatchedAt?: string;
+        shippingNotes?: string;
+        shippingExpense?: number;
+        orderStatus?: OrderStatus;
+        notifyCustomer?: boolean;
+      }
+    ): Promise<{ emailNotificationStatus?: string; whatsappShareUrl?: string }> => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const now = new Date().toISOString();
+      const target = orders.find((o) => o.id === orderId);
+      const nextStatus: OrderStatus =
+        payload.orderStatus || target?.orderStatus || 'Shipped';
+
+      const updates: Partial<Order> = {
+        shippingCarrier: payload.shippingCarrier.trim().slice(0, 100),
+        trackingNumber: payload.trackingNumber.trim().slice(0, 120),
+        ...(typeof payload.trackingUrl === 'string'
+          ? { trackingUrl: payload.trackingUrl.trim().slice(0, 500) }
+          : {}),
+        dispatchedAt: (payload.dispatchedAt || now).trim().slice(0, 64),
+        ...(typeof payload.shippingNotes === 'string'
+          ? { shippingNotes: payload.shippingNotes.trim().slice(0, 1000) }
+          : {}),
+        ...(typeof payload.shippingExpense === 'number' &&
+        Number.isFinite(payload.shippingExpense) &&
+        payload.shippingExpense >= 0
+          ? { shippingExpense: Number(payload.shippingExpense.toFixed(2)) }
+          : {}),
+        orderStatus: nextStatus,
+      };
+
+      const stage: OrderNotificationStage | undefined = payload.notifyCustomer
+        ? nextStatus === 'Delivered'
+          ? 'orderDelivered'
+          : nextStatus === 'Ready for Shipment'
+          ? 'orderReadyForShipment'
+          : 'orderShipped'
+        : undefined;
+
+      const res = await updateOrderAdmin(orderId, updates, {
+        note: `Shipping updated (${updates.shippingCarrier || 'Courier'} #${updates.trackingNumber || 'N/A'})`,
+        notifyStage: stage,
+      });
+      return res || {};
+    },
+    [isAdmin, orders, updateOrderAdmin]
+  );
+
+  const issueOrderRefundAdmin = useCallback(
+    async (
+      orderId: string,
+      refundAmount: number,
+      note?: string
+    ): Promise<{ emailNotificationStatus?: string; whatsappShareUrl?: string }> => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const target = orders.find((o) => o.id === orderId);
+      if (!target) throw new Error('Order not found.');
+      const safeRefund = Math.min(
+        Number(target.total || 0),
+        Math.max(0, Number(Number(refundAmount || 0).toFixed(2)))
+      );
+
+      const res = await updateOrderAdmin(
+        orderId,
+        {
+          refundAmount: safeRefund,
+          orderStatus: 'Refunded',
+          paymentStatus: 'Refunded',
+        },
+        {
+          note: note?.trim() || `Refund recorded ($${safeRefund.toFixed(2)} USD)`,
+          notifyStage: 'orderRefunded',
+        }
+      );
+
+      // Zero out / proportionally record refund adjustment on seller order splits
+      const splits = sellerOrders.filter((so) => so.orderId === orderId);
+      const splitsGrossSum = splits.reduce((acc, s) => acc + Number(s.grossAmount || 0), 0);
+      const now = new Date().toISOString();
+      for (const so of splits) {
+        const splitRefund =
+          splitsGrossSum > 0
+            ? Number(((Number(so.grossAmount || 0) / splitsGrossSum) * safeRefund).toFixed(2))
+            : Number(so.grossAmount || 0);
+        const breakdown = calculateOrderCommissionBreakdown({
+          grossSale: so.grossAmount,
+          commissionRate: so.commissionRate,
+          refundAdjustment: Math.min(so.grossAmount, splitRefund),
+        });
+        try {
+          await updateDoc(doc(db, 'sellerOrders', so.id), {
+            orderStatus: 'Refunded',
+            paymentStatus: 'Refunded',
+            refundAdjustment: breakdown.refundAdjustment,
+            commissionAmount: breakdown.marketplaceCommission,
+            adminEarnings: breakdown.netAdminEarnings,
+            sellerEarnings: breakdown.netSellerEarnings,
+            updatedAt: now,
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `sellerOrders/${so.id}`, true);
+        }
+      }
+
+      return res || {};
+    },
+    [isAdmin, orders, sellerOrders, updateOrderAdmin]
   );
 
   const deleteOrderAdmin = useCallback(
@@ -1907,9 +2595,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       options?: { sellerPreparationConfirmed?: boolean }
     ) => {
       const allowedSellerStatuses: OrderStatus[] = [
+        'New Order',
         'Order Received',
         'Confirmed',
         'Processing',
+        'Ready for Shipment',
         'Shipped',
       ];
       const safeStatus =
@@ -2170,6 +2860,962 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [isAdmin, user]
   );
 
+  // ================= CUSTOM MANUFACTURING & WHOLESALE METHODS =================
+
+  const submitManufacturingRequest = useCallback(
+    async (payload: {
+      requestKind: ManufacturingRequestKind;
+      wholesaleOrderType?: WholesaleOrderType;
+      customerName: string;
+      businessName?: string;
+      customerEmail: string;
+      customerPhone?: string;
+      productCategory: string;
+      productName: string;
+      requiredQuantity: number;
+      quantityLabel?: string;
+      sizeBreakdown: string;
+      customMeasurements?: CustomMeasurementInput;
+      colorPreferences: string;
+      fabricType?: string;
+      fabricWeightGsm?: string;
+      logoPrintingDetails?: string;
+      embroideryDetails?: string;
+      packagingDetails?: string;
+      targetPricePerPieceUsd?: number;
+      deliveryCountry: string;
+      requiredDeliveryDate?: string;
+      additionalInstructions: string;
+      attachments: ManufacturingAttachment[];
+      requestSample?: boolean;
+    }): Promise<{ request: ManufacturingRequest; whatsappShareUrl?: string }> => {
+      const now = new Date().toISOString();
+      const requestNumber = generateManufacturingRequestNumber(payload.requestKind);
+      const id = requestNumber; // Allows rule-linked non-PII manufacturingTracking lookup
+      const normalizedEmail = payload.customerEmail.trim().toLowerCase().slice(0, 160);
+      const emailHash = await sha256Hex(normalizedEmail);
+      const verifiedUid = user && user.emailVerified ? user.uid : '';
+      const qty = Math.max(1, Math.floor(Number(payload.requiredQuantity) || 1));
+
+      const initialActivity: ManufacturingActivityEntry[] = [
+        {
+          action: 'Request Submitted',
+          actorUid: verifiedUid || 'guest',
+          actorName: payload.customerName.trim().slice(0, 120),
+          note: `${payload.requestKind.replace('_', ' ')} submitted for ${qty} pcs (${payload.productCategory})`,
+          createdAt: now,
+        },
+      ];
+
+      const requestDoc: ManufacturingRequest = {
+        id,
+        requestNumber,
+        requestKind: payload.requestKind,
+        ...(payload.wholesaleOrderType ? { wholesaleOrderType: payload.wholesaleOrderType } : {}),
+        ...(verifiedUid ? { customerUid: verifiedUid } : {}),
+        customerName: payload.customerName.trim().slice(0, 120),
+        ...(payload.businessName?.trim()
+          ? { businessName: payload.businessName.trim().slice(0, 160) }
+          : {}),
+        customerEmail: normalizedEmail,
+        emailHash,
+        ...(payload.customerPhone?.trim()
+          ? { customerPhone: payload.customerPhone.trim().slice(0, 40) }
+          : {}),
+        productCategory: payload.productCategory.trim().slice(0, 100),
+        productName: payload.productName.trim().slice(0, 160),
+        requiredQuantity: qty,
+        ...(payload.quantityLabel?.trim()
+          ? { quantityLabel: payload.quantityLabel.trim().slice(0, 80) }
+          : {}),
+        sizeBreakdown: (payload.sizeBreakdown || 'Standard assortment').trim().slice(0, 600),
+        ...(payload.customMeasurements ? { customMeasurements: payload.customMeasurements } : {}),
+        colorPreferences: (payload.colorPreferences || 'To be confirmed').trim().slice(0, 300),
+        ...(payload.fabricType?.trim()
+          ? { fabricType: payload.fabricType.trim().slice(0, 200) }
+          : {}),
+        ...(payload.fabricWeightGsm?.trim()
+          ? { fabricWeightGsm: payload.fabricWeightGsm.trim().slice(0, 64) }
+          : {}),
+        ...(payload.logoPrintingDetails?.trim()
+          ? { logoPrintingDetails: payload.logoPrintingDetails.trim().slice(0, 500) }
+          : {}),
+        ...(payload.embroideryDetails?.trim()
+          ? { embroideryDetails: payload.embroideryDetails.trim().slice(0, 500) }
+          : {}),
+        ...(payload.packagingDetails?.trim()
+          ? { packagingDetails: payload.packagingDetails.trim().slice(0, 500) }
+          : {}),
+        ...(typeof payload.targetPricePerPieceUsd === 'number' &&
+        Number.isFinite(payload.targetPricePerPieceUsd) &&
+        payload.targetPricePerPieceUsd > 0
+          ? { targetPricePerPieceUsd: Number(payload.targetPricePerPieceUsd.toFixed(2)) }
+          : {}),
+        deliveryCountry: payload.deliveryCountry.trim().slice(0, 80),
+        ...(payload.requiredDeliveryDate?.trim()
+          ? { requiredDeliveryDate: payload.requiredDeliveryDate.trim().slice(0, 64) }
+          : {}),
+        additionalInstructions: (payload.additionalInstructions || '').trim().slice(0, 2500),
+        attachments: (payload.attachments || []).slice(0, 6),
+        status: 'Request Received',
+        ...(payload.requestSample || payload.requestKind === 'sample_request'
+          ? {
+              sampleOrder: {
+                requested: true,
+                stage: 'Sample Requested' as SampleOrderStage,
+                updatedAt: now,
+              },
+            }
+          : {}),
+        activityHistory: initialActivity,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      const notif = await dispatchManufacturingNotification({
+        stage: 'manufacturingRequestReceived',
+        requestNumber,
+        customerName: requestDoc.customerName,
+        customerEmail: normalizedEmail,
+        productName: requestDoc.productName,
+        quantity: qty,
+        status: requestDoc.status,
+        supportWhatsapp: settings.supportWhatsapp,
+        settings,
+      });
+
+      const finalRequest: ManufacturingRequest = {
+        ...requestDoc,
+        emailNotificationStatus: notif.emailNotificationStatus.slice(0, 200),
+        whatsappNotificationStatus: notif.whatsappNotificationStatus.slice(0, 200),
+      };
+
+      const trackingDoc = toManufacturingTrackingSummary(finalRequest);
+
+      try {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'manufacturingRequests', id), finalRequest);
+        batch.set(doc(db, 'manufacturingTracking', requestNumber), trackingDoc);
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `manufacturingRequests/${id}`);
+      }
+
+      return { request: finalRequest, whatsappShareUrl: notif.whatsappShareUrl };
+    },
+    [user, settings]
+  );
+
+  const trackManufacturingByNumberAndEmail = useCallback(
+    async (requestNumber: string, email: string): Promise<ManufacturingTracking | null> => {
+      const cleanNumber = requestNumber.trim().toUpperCase();
+      const cleanEmail = email.trim().toLowerCase();
+      if (!cleanNumber || !cleanEmail) return null;
+      try {
+        const snap = await getDoc(doc(db, 'manufacturingTracking', cleanNumber));
+        if (!snap.exists()) return null;
+        const data = snap.data() as ManufacturingTracking;
+        const hash = await sha256Hex(cleanEmail);
+        if (data.emailHash !== hash) return null;
+        return data;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, `manufacturingTracking/${cleanNumber}`);
+        return null;
+      }
+    },
+    []
+  );
+
+  const assignManufacturerAdmin = useCallback(
+    async (requestId: string, seller: Seller) => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const target = manufacturingRequests.find((r) => r.id === requestId);
+      if (!target) throw new Error('Manufacturing request not found.');
+      const now = new Date().toISOString();
+      const nextStatus: ManufacturingRequestStatus =
+        target.status === 'Request Received' ? 'Under Review' : target.status;
+
+      const activity: ManufacturingActivityEntry = {
+        action: `Assigned Manufacturer: ${seller.shopName}`,
+        actorUid: user?.uid || 'admin',
+        actorName: user?.email || 'ukusa2439@gmail.com',
+        createdAt: now,
+      };
+
+      const updated: ManufacturingRequest = {
+        ...target,
+        assignedSellerId: seller.id,
+        assignedSellerOwnerUid: seller.ownerUid,
+        assignedSellerName: seller.shopName,
+        status: nextStatus,
+        activityHistory: [...(target.activityHistory || []), activity].slice(-100),
+        updatedAt: now,
+      };
+
+      try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'manufacturingRequests', requestId), {
+          assignedSellerId: seller.id,
+          assignedSellerOwnerUid: seller.ownerUid,
+          assignedSellerName: seller.shopName,
+          status: nextStatus,
+          activityHistory: updated.activityHistory,
+          updatedAt: now,
+        });
+        batch.set(
+          doc(db, 'manufacturingTracking', target.requestNumber),
+          toManufacturingTrackingSummary(updated),
+          { merge: true }
+        );
+        await batch.commit();
+        await logAdminAction({
+          action: 'manufacturer_assigned',
+          targetType: 'manufacturing',
+          targetId: requestId,
+          targetLabel: target.requestNumber,
+          details: `Assigned to ${seller.shopName} (${seller.id})`,
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `manufacturingRequests/${requestId}`);
+      }
+    },
+    [isAdmin, manufacturingRequests, user, logAdminAction]
+  );
+
+  const updateManufacturingStatusAdmin = useCallback(
+    async (requestId: string, status: ManufacturingRequestStatus, note?: string) => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const target = manufacturingRequests.find((r) => r.id === requestId);
+      if (!target) throw new Error('Manufacturing request not found.');
+      const now = new Date().toISOString();
+      const activity: ManufacturingActivityEntry = {
+        action: `Status updated to ${status}`,
+        actorUid: user?.uid || 'admin',
+        actorName: user?.email || 'ukusa2439@gmail.com',
+        ...(note?.trim() ? { note: note.trim().slice(0, 300) } : {}),
+        createdAt: now,
+      };
+      const updated: ManufacturingRequest = {
+        ...target,
+        status,
+        activityHistory: [...(target.activityHistory || []), activity].slice(-100),
+        updatedAt: now,
+      };
+
+      try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'manufacturingRequests', requestId), {
+          status,
+          activityHistory: updated.activityHistory,
+          updatedAt: now,
+        });
+        batch.set(
+          doc(db, 'manufacturingTracking', target.requestNumber),
+          toManufacturingTrackingSummary(updated),
+          { merge: true }
+        );
+        await batch.commit();
+        await logAdminAction({
+          action: `manufacturing_status_${sanitizeId(status)}`,
+          targetType: 'manufacturing',
+          targetId: requestId,
+          targetLabel: target.requestNumber,
+          details: note || status,
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `manufacturingRequests/${requestId}`);
+      }
+    },
+    [isAdmin, manufacturingRequests, user, logAdminAction]
+  );
+
+  const saveManufacturingQuotation = useCallback(
+    async (
+      requestId: string,
+      payload: {
+        unitPriceUsd: number;
+        moq: number;
+        sampleCostUsd: number;
+        customizationCostUsd: number;
+        packagingCostUsd: number;
+        shippingEstimateUsd: number;
+        productionTimeEstimate: string;
+        expiryDate: string;
+        termsAndConditions: string;
+        note?: string;
+      }
+    ): Promise<{ quotation: ManufacturingQuotation; whatsappShareUrl?: string }> => {
+      if (!user || !user.emailVerified) {
+        throw new Error('Authentication required.');
+      }
+      const target = manufacturingRequests.find((r) => r.id === requestId);
+      if (!target) throw new Error('Manufacturing request not found.');
+      if (!isAdmin && target.assignedSellerOwnerUid !== user.uid) {
+        throw new Error('Only Admin or the assigned manufacturer can prepare quotations.');
+      }
+
+      const now = new Date().toISOString();
+      const version = (target.quotationHistory?.length || 0) + 1;
+      const totalEstimatedUsd = calculateQuotationTotalUsd({
+        quantity: target.requiredQuantity,
+        unitPriceUsd: payload.unitPriceUsd,
+        sampleCostUsd: payload.sampleCostUsd,
+        customizationCostUsd: payload.customizationCostUsd,
+        packagingCostUsd: payload.packagingCostUsd,
+        shippingEstimateUsd: payload.shippingEstimateUsd,
+      });
+
+      const quotation: ManufacturingQuotation = {
+        version,
+        unitPriceUsd: Number(Math.max(0, Number(payload.unitPriceUsd) || 0).toFixed(2)),
+        moq: Math.max(1, Math.floor(Number(payload.moq) || 1)),
+        sampleCostUsd: Number(Math.max(0, Number(payload.sampleCostUsd) || 0).toFixed(2)),
+        customizationCostUsd: Number(
+          Math.max(0, Number(payload.customizationCostUsd) || 0).toFixed(2)
+        ),
+        packagingCostUsd: Number(Math.max(0, Number(payload.packagingCostUsd) || 0).toFixed(2)),
+        shippingEstimateUsd: Number(
+          Math.max(0, Number(payload.shippingEstimateUsd) || 0).toFixed(2)
+        ),
+        productionTimeEstimate: payload.productionTimeEstimate.trim().slice(0, 120),
+        totalEstimatedUsd,
+        expiryDate: payload.expiryDate.trim().slice(0, 32),
+        termsAndConditions: payload.termsAndConditions.trim().slice(0, 1500),
+        preparedByUid: user.uid,
+        preparedByName: (user.displayName || user.email || 'Manufacturer Desk').slice(0, 120),
+        preparedAt: now,
+        customerDecision: 'pending',
+      };
+
+      const history = [...(target.quotationHistory || []), quotation].slice(-20);
+      const activity: ManufacturingActivityEntry = {
+        action: `Quotation v${version} Issued ($${totalEstimatedUsd.toFixed(2)} USD)`,
+        actorUid: user.uid,
+        actorName: quotation.preparedByName,
+        ...(payload.note?.trim() ? { note: payload.note.trim().slice(0, 300) } : {}),
+        createdAt: now,
+      };
+      const updatedActivity = [...(target.activityHistory || []), activity].slice(-100);
+      const updatedTarget: ManufacturingRequest = {
+        ...target,
+        status: 'Quotation Sent',
+        quotation,
+        quotationHistory: history,
+        activityHistory: updatedActivity,
+        updatedAt: now,
+      };
+
+      const notif = await dispatchManufacturingNotification({
+        stage: 'quotationReady',
+        requestNumber: target.requestNumber,
+        customerName: target.customerName,
+        customerEmail: target.customerEmail,
+        productName: target.productName,
+        quantity: target.requiredQuantity,
+        status: 'Quotation Sent',
+        totalUsd: totalEstimatedUsd,
+        expiryDate: quotation.expiryDate,
+        supportWhatsapp: settings.supportWhatsapp,
+        settings,
+      });
+
+      try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'manufacturingRequests', requestId), {
+          status: 'Quotation Sent',
+          quotation,
+          quotationHistory: history,
+          activityHistory: updatedActivity,
+          updatedAt: now,
+        });
+        batch.set(
+          doc(db, 'manufacturingTracking', target.requestNumber),
+          toManufacturingTrackingSummary(updatedTarget),
+          { merge: true }
+        );
+        await batch.commit();
+        if (isAdmin) {
+          await logAdminAction({
+            action: 'quotation_issued',
+            targetType: 'manufacturing',
+            targetId: requestId,
+            targetLabel: target.requestNumber,
+            details: `v${version} — $${totalEstimatedUsd.toFixed(2)} USD`,
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `manufacturingRequests/${requestId}`);
+      }
+
+      return { quotation, whatsappShareUrl: notif.whatsappShareUrl };
+    },
+    [user, isAdmin, manufacturingRequests, settings, logAdminAction]
+  );
+
+  const respondToQuotationCustomer = useCallback(
+    async (
+      requestId: string,
+      decision: 'accepted' | 'rejected',
+      note?: string
+    ): Promise<{ order?: Order; whatsappShareUrl?: string }> => {
+      if (!user || !user.emailVerified) {
+        throw new Error('Please sign in with Google to accept or reject a quotation.');
+      }
+      const target = manufacturingRequests.find((r) => r.id === requestId);
+      if (!target || !target.quotation) {
+        throw new Error('Quotation not found.');
+      }
+      const isOwningCustomer =
+        target.customerUid === user.uid ||
+        (user.email && target.customerEmail === user.email.toLowerCase());
+      if (!isOwningCustomer && !isAdmin) {
+        throw new Error('Only the requesting customer can respond to this quotation.');
+      }
+
+      const now = new Date().toISOString();
+      const updatedQuote: ManufacturingQuotation = {
+        ...target.quotation,
+        customerDecision: decision,
+        customerDecisionAt: now,
+        ...(note?.trim() ? { customerDecisionNote: note.trim().slice(0, 400) } : {}),
+      };
+      const updatedHistory = (target.quotationHistory || [updatedQuote]).map((q) =>
+        q.version === updatedQuote.version ? updatedQuote : q
+      );
+
+      if (decision === 'rejected') {
+        const activity: ManufacturingActivityEntry = {
+          action: `Quotation v${updatedQuote.version} Rejected by Customer`,
+          actorUid: user.uid,
+          actorName: (user.displayName || user.email || target.customerName).slice(0, 120),
+          ...(note?.trim() ? { note: note.trim().slice(0, 300) } : {}),
+          createdAt: now,
+        };
+        const updatedReq: ManufacturingRequest = {
+          ...target,
+          status: 'Quotation Rejected',
+          quotation: updatedQuote,
+          quotationHistory: updatedHistory,
+          activityHistory: [...(target.activityHistory || []), activity].slice(-100),
+          updatedAt: now,
+        };
+        try {
+          const batch = writeBatch(db);
+          batch.update(doc(db, 'manufacturingRequests', requestId), {
+            status: 'Quotation Rejected',
+            quotation: updatedQuote,
+            quotationHistory: updatedHistory,
+            activityHistory: updatedReq.activityHistory,
+            updatedAt: now,
+          });
+          batch.set(
+            doc(db, 'manufacturingTracking', target.requestNumber),
+            toManufacturingTrackingSummary(updatedReq),
+            { merge: true }
+          );
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `manufacturingRequests/${requestId}`);
+        }
+        return {};
+      }
+
+      const acceptCheck = canAcceptQuotation(target.quotation);
+      if (!acceptCheck.ok) {
+        throw new Error(acceptCheck.reason || 'Quotation cannot be accepted.');
+      }
+
+      const assignedSellerId = target.assignedSellerId || 'wlord-official';
+      const commissionRate = getCommissionRateForSeller(assignedSellerId);
+      const emailHash = target.emailHash || (await sha256Hex(target.customerEmail));
+      const { order, tracking, sellerOrder } = buildUnpaidOrderFromAcceptedQuotation({
+        request: { ...target, customerUid: target.customerUid || user.uid },
+        quotation: updatedQuote,
+        commissionRate,
+        emailHash,
+        actorUid: user.uid,
+        actorEmail: user.email || target.customerEmail,
+        nowIso: now,
+      });
+
+      const notif = await dispatchOrderNotifications(order, settings.supportWhatsapp, settings);
+      const finalOrder: Order = {
+        ...order,
+        emailNotificationStatus: notif.emailNotificationStatus.slice(0, 200),
+        whatsappNotificationStatus: notif.whatsappNotificationStatus.slice(0, 200),
+      };
+
+      const activity: ManufacturingActivityEntry = {
+        action: `Quotation v${updatedQuote.version} Approved & Order ${finalOrder.orderNumber} Created (Awaiting Payment)`,
+        actorUid: user.uid,
+        actorName: (user.displayName || user.email || target.customerName).slice(0, 120),
+        ...(note?.trim() ? { note: note.trim().slice(0, 300) } : {}),
+        createdAt: now,
+      };
+      const updatedReq: ManufacturingRequest = {
+        ...target,
+        status: 'Order Created',
+        quotation: updatedQuote,
+        quotationHistory: updatedHistory,
+        linkedOrderId: finalOrder.id,
+        linkedOrderNumber: finalOrder.orderNumber,
+        activityHistory: [...(target.activityHistory || []), activity].slice(-100),
+        updatedAt: now,
+      };
+
+      try {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'orders', finalOrder.id), finalOrder);
+        batch.set(doc(db, 'orderTracking', finalOrder.orderNumber), tracking);
+        batch.set(doc(db, 'sellerOrders', sellerOrder.id), sellerOrder);
+        batch.update(doc(db, 'manufacturingRequests', requestId), {
+          status: 'Order Created',
+          quotation: updatedQuote,
+          quotationHistory: updatedHistory,
+          linkedOrderId: finalOrder.id,
+          linkedOrderNumber: finalOrder.orderNumber,
+          activityHistory: updatedReq.activityHistory,
+          updatedAt: now,
+        });
+        batch.set(
+          doc(db, 'manufacturingTracking', target.requestNumber),
+          toManufacturingTrackingSummary(updatedReq),
+          { merge: true }
+        );
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `manufacturingRequests/${requestId}`);
+      }
+
+      return { order: finalOrder, whatsappShareUrl: notif.whatsappShareUrl };
+    },
+    [user, isAdmin, manufacturingRequests, getCommissionRateForSeller, settings]
+  );
+
+  const updateSampleOrder = useCallback(
+    async (
+      requestId: string,
+      payload: {
+        stage?: SampleOrderStage;
+        samplePriceUsd?: number;
+        sampleCarrier?: string;
+        sampleTrackingNumber?: string;
+        customerFeedback?: string;
+      }
+    ): Promise<{ whatsappShareUrl?: string } | void> => {
+      if (!user || !user.emailVerified) {
+        throw new Error('Authentication required.');
+      }
+      const target = manufacturingRequests.find((r) => r.id === requestId);
+      if (!target) throw new Error('Manufacturing request not found.');
+
+      const isManager = isAdmin || target.assignedSellerOwnerUid === user.uid;
+      const isOwningCustomer =
+        target.customerUid === user.uid ||
+        (user.email && target.customerEmail === user.email.toLowerCase());
+      if (!isManager && !isOwningCustomer) {
+        throw new Error('Unauthorized to update this sample order.');
+      }
+
+      const now = new Date().toISOString();
+      const prevSample = target.sampleOrder || {
+        requested: true,
+        stage: 'Sample Requested' as SampleOrderStage,
+      };
+
+      const nextStage: SampleOrderStage = isManager
+        ? payload.stage || prevSample.stage
+        : payload.customerFeedback
+        ? 'Customer Feedback'
+        : prevSample.stage === 'Not Requested'
+        ? 'Sample Requested'
+        : prevSample.stage;
+
+      const updatedSample = {
+        ...prevSample,
+        requested: true,
+        stage: nextStage,
+        ...(isManager && typeof payload.samplePriceUsd === 'number'
+          ? { samplePriceUsd: Number(Math.max(0, payload.samplePriceUsd).toFixed(2)) }
+          : {}),
+        ...(isManager && typeof payload.sampleCarrier === 'string'
+          ? { sampleCarrier: payload.sampleCarrier.trim().slice(0, 80) }
+          : {}),
+        ...(isManager && typeof payload.sampleTrackingNumber === 'string'
+          ? { sampleTrackingNumber: payload.sampleTrackingNumber.trim().slice(0, 120) }
+          : {}),
+        ...(typeof payload.customerFeedback === 'string' && payload.customerFeedback.trim()
+          ? { customerFeedback: payload.customerFeedback.trim().slice(0, 1000) }
+          : {}),
+        updatedAt: now,
+      };
+
+      const activity: ManufacturingActivityEntry = {
+        action: isManager
+          ? `Sample Stage: ${nextStage}`
+          : `Customer Sample Feedback Submitted`,
+        actorUid: user.uid,
+        actorName: (user.displayName || user.email || target.customerName).slice(0, 120),
+        ...(payload.customerFeedback?.trim()
+          ? { note: payload.customerFeedback.trim().slice(0, 300) }
+          : {}),
+        createdAt: now,
+      };
+
+      const updatedReq: ManufacturingRequest = {
+        ...target,
+        sampleOrder: updatedSample,
+        activityHistory: [...(target.activityHistory || []), activity].slice(-100),
+        updatedAt: now,
+      };
+
+      let whatsappShareUrl: string | undefined;
+      if (isManager && payload.stage) {
+        const notif = await dispatchManufacturingNotification({
+          stage: 'sampleUpdated',
+          requestNumber: target.requestNumber,
+          customerName: target.customerName,
+          customerEmail: target.customerEmail,
+          productName: target.productName,
+          quantity: target.requiredQuantity,
+          status: target.status,
+          sampleStage: nextStage,
+          supportWhatsapp: settings.supportWhatsapp,
+          settings,
+        });
+        whatsappShareUrl = notif.whatsappShareUrl;
+      }
+
+      try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'manufacturingRequests', requestId), {
+          sampleOrder: updatedSample,
+          activityHistory: updatedReq.activityHistory,
+          updatedAt: now,
+        });
+        batch.set(
+          doc(db, 'manufacturingTracking', target.requestNumber),
+          toManufacturingTrackingSummary(updatedReq),
+          { merge: true }
+        );
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `manufacturingRequests/${requestId}`);
+      }
+
+      return whatsappShareUrl ? { whatsappShareUrl } : undefined;
+    },
+    [user, isAdmin, manufacturingRequests, settings]
+  );
+
+  const updateProductionProgress = useCallback(
+    async (
+      requestId: string,
+      payload: {
+        currentStage: ProductionStage;
+        estimatedCompletionDate?: string;
+        publicUpdateNote?: string;
+      }
+    ): Promise<{ whatsappShareUrl?: string } | void> => {
+      if (!user || !user.emailVerified) throw new Error('Authentication required.');
+      const target = manufacturingRequests.find((r) => r.id === requestId);
+      if (!target) throw new Error('Manufacturing request not found.');
+      if (!isAdmin && target.assignedSellerOwnerUid !== user.uid) {
+        throw new Error('Only Admin or the assigned manufacturer can update production stages.');
+      }
+
+      const now = new Date().toISOString();
+      const stageToStatus: Record<ProductionStage, ManufacturingRequestStatus> = {
+        'Order Approved': 'In Production',
+        'Materials Preparation': 'In Production',
+        Cutting: 'In Production',
+        'Printing or Embroidery': 'In Production',
+        Stitching: 'In Production',
+        'Quality Inspection': 'Quality Inspection',
+        Packaging: 'In Production',
+        'Ready for Dispatch': 'Ready for Dispatch',
+        Shipped: 'Shipped',
+      };
+
+      const nextStatus = stageToStatus[payload.currentStage] || 'In Production';
+      const updatedProduction = {
+        currentStage: payload.currentStage,
+        ...(payload.estimatedCompletionDate?.trim()
+          ? { estimatedCompletionDate: payload.estimatedCompletionDate.trim().slice(0, 64) }
+          : target.production?.estimatedCompletionDate
+          ? { estimatedCompletionDate: target.production.estimatedCompletionDate }
+          : {}),
+        ...(payload.publicUpdateNote?.trim()
+          ? { publicUpdateNote: payload.publicUpdateNote.trim().slice(0, 600) }
+          : {}),
+        startedAt: target.production?.startedAt || now,
+        updatedAt: now,
+      };
+
+      const activity: ManufacturingActivityEntry = {
+        action: `Production Stage: ${payload.currentStage}`,
+        actorUid: user.uid,
+        actorName: (user.displayName || user.email || 'Factory Team').slice(0, 120),
+        ...(payload.publicUpdateNote?.trim()
+          ? { note: payload.publicUpdateNote.trim().slice(0, 300) }
+          : {}),
+        createdAt: now,
+      };
+
+      const updatedReq: ManufacturingRequest = {
+        ...target,
+        status: nextStatus,
+        production: updatedProduction,
+        activityHistory: [...(target.activityHistory || []), activity].slice(-100),
+        updatedAt: now,
+      };
+
+      const notif = await dispatchManufacturingNotification({
+        stage: 'productionStarted',
+        requestNumber: target.requestNumber,
+        customerName: target.customerName,
+        customerEmail: target.customerEmail,
+        productName: target.productName,
+        quantity: target.requiredQuantity,
+        status: nextStatus,
+        productionStage: payload.currentStage,
+        estimatedCompletionDate: updatedProduction.estimatedCompletionDate,
+        supportWhatsapp: settings.supportWhatsapp,
+        settings,
+      });
+
+      try {
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'manufacturingRequests', requestId), {
+          status: nextStatus,
+          production: updatedProduction,
+          activityHistory: updatedReq.activityHistory,
+          updatedAt: now,
+        });
+        batch.set(
+          doc(db, 'manufacturingTracking', target.requestNumber),
+          toManufacturingTrackingSummary(updatedReq),
+          { merge: true }
+        );
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `manufacturingRequests/${requestId}`);
+      }
+
+      return { whatsappShareUrl: notif.whatsappShareUrl };
+    },
+    [user, isAdmin, manufacturingRequests, settings]
+  );
+
+  const getManufacturingInternalNote = useCallback(
+    async (requestId: string): Promise<ManufacturingInternalNote | null> => {
+      if (!user || !user.emailVerified) return null;
+      try {
+        const snap = await getDoc(doc(db, 'manufacturingRequests', requestId, 'internal', 'notes'));
+        return snap.exists() ? (snap.data() as ManufacturingInternalNote) : null;
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          OperationType.GET,
+          `manufacturingRequests/${requestId}/internal/notes`,
+          true
+        );
+        return null;
+      }
+    },
+    [user]
+  );
+
+  const saveManufacturingInternalNote = useCallback(
+    async (
+      requestId: string,
+      payload: { internalFactoryNotes: string; costNotes?: string }
+    ) => {
+      if (!user || !user.emailVerified) throw new Error('Authentication required.');
+      const target = manufacturingRequests.find((r) => r.id === requestId);
+      if (!isAdmin && target?.assignedSellerOwnerUid !== user.uid) {
+        throw new Error('Only Admin or the assigned manufacturer can edit internal notes.');
+      }
+      const now = new Date().toISOString();
+      const noteDoc: ManufacturingInternalNote = {
+        requestId,
+        ...(target?.assignedSellerOwnerUid
+          ? { assignedSellerOwnerUid: target.assignedSellerOwnerUid }
+          : {}),
+        internalFactoryNotes: payload.internalFactoryNotes.trim().slice(0, 3000),
+        ...(payload.costNotes?.trim() ? { costNotes: payload.costNotes.trim().slice(0, 1000) } : {}),
+        updatedByEmail: (user.email || 'staff@wlordmarket.com').slice(0, 160),
+        updatedAt: now,
+      };
+      try {
+        await setDoc(doc(db, 'manufacturingRequests', requestId, 'internal', 'notes'), noteDoc);
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          OperationType.WRITE,
+          `manufacturingRequests/${requestId}/internal/notes`
+        );
+      }
+    },
+    [user, isAdmin, manufacturingRequests]
+  );
+
+  const submitQualityInspection = useCallback(
+    async (payload: {
+      requestId?: string;
+      orderId?: string;
+      productId?: string;
+      sellerId?: string;
+      checklist: QualityInspectionChecklistItem[];
+      defectsFound?: string;
+      correctiveAction?: string;
+      inspectionPhotos: string[];
+    }): Promise<QualityInspection> => {
+      if (!user || !user.emailVerified) throw new Error('Authentication required.');
+      if (!Array.isArray(payload.checklist) || payload.checklist.length !== 10) {
+        throw new Error('All 10 Quality Control checklist points are required.');
+      }
+      const targetReq = payload.requestId
+        ? manufacturingRequests.find((r) => r.id === payload.requestId)
+        : undefined;
+
+      if (!isAdmin) {
+        if (!targetReq || targetReq.assignedSellerOwnerUid !== user.uid) {
+          throw new Error(
+            'Only Admin or the assigned manufacturer can submit quality control inspections.'
+          );
+        }
+      }
+
+      const id = createClientUuid('qc');
+      const now = new Date().toISOString();
+      const passedOverall = evaluateQcOverallPassed(payload.checklist);
+      const inspectorName = (user.displayName || user.email || 'QC Inspector').slice(0, 120);
+
+      const qcDoc: QualityInspection = {
+        id,
+        ...(targetReq ? { requestId: targetReq.id, requestNumber: targetReq.requestNumber } : {}),
+        ...(payload.orderId ? { orderId: payload.orderId } : {}),
+        ...(payload.productId ? { productId: payload.productId } : {}),
+        ...(payload.sellerId || targetReq?.assignedSellerId
+          ? { sellerId: payload.sellerId || targetReq?.assignedSellerId }
+          : {}),
+        ...(targetReq?.assignedSellerOwnerUid
+          ? { assignedSellerOwnerUid: targetReq.assignedSellerOwnerUid }
+          : {}),
+        checklist: payload.checklist.map((item) => ({
+          key: item.key,
+          label: item.label.slice(0, 160),
+          status: item.status,
+          ...(item.note?.trim() ? { note: item.note.trim().slice(0, 300) } : {}),
+        })),
+        ...(payload.defectsFound?.trim()
+          ? { defectsFound: payload.defectsFound.trim().slice(0, 1500) }
+          : {}),
+        ...(payload.correctiveAction?.trim()
+          ? { correctiveAction: payload.correctiveAction.trim().slice(0, 1500) }
+          : {}),
+        inspectionPhotos: (payload.inspectionPhotos || []).slice(0, 8),
+        passedOverall,
+        inspectorUid: user.uid,
+        inspectorName,
+        inspectedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      try {
+        const batch = writeBatch(db);
+        batch.set(doc(db, 'qualityInspections', id), qcDoc);
+
+        if (targetReq) {
+          const summary = {
+            latestInspectionId: id,
+            passedOverall,
+            inspectedAt: now,
+            inspectorName,
+          };
+          const activity: ManufacturingActivityEntry = {
+            action: passedOverall
+              ? '10-Point Quality Control Passed'
+              : '10-Point Quality Control Flagged for Correction',
+            actorUid: user.uid,
+            actorName: inspectorName,
+            ...(payload.defectsFound?.trim()
+              ? { note: payload.defectsFound.trim().slice(0, 300) }
+              : {}),
+            createdAt: now,
+          };
+          const updatedReq: ManufacturingRequest = {
+            ...targetReq,
+            status: 'Quality Inspection',
+            qualityInspectionSummary: summary,
+            activityHistory: [...(targetReq.activityHistory || []), activity].slice(-100),
+            updatedAt: now,
+          };
+          batch.update(doc(db, 'manufacturingRequests', targetReq.id), {
+            status: 'Quality Inspection',
+            qualityInspectionSummary: summary,
+            activityHistory: updatedReq.activityHistory,
+            updatedAt: now,
+          });
+          batch.set(
+            doc(db, 'manufacturingTracking', targetReq.requestNumber),
+            toManufacturingTrackingSummary(updatedReq),
+            { merge: true }
+          );
+
+          void dispatchManufacturingNotification({
+            stage: 'qcCompleted',
+            requestNumber: targetReq.requestNumber,
+            customerName: targetReq.customerName,
+            customerEmail: targetReq.customerEmail,
+            productName: targetReq.productName,
+            quantity: targetReq.requiredQuantity,
+            status: 'Quality Inspection',
+            qcOutcome: passedOverall ? 'Passed (10/10)' : 'Correction Needed',
+            supportWhatsapp: settings.supportWhatsapp,
+            settings,
+          });
+        }
+
+        await batch.commit();
+        if (isAdmin) {
+          await logAdminAction({
+            action: passedOverall ? 'qc_inspection_passed' : 'qc_inspection_flagged',
+            targetType: 'quality_inspection',
+            targetId: id,
+            targetLabel: targetReq?.requestNumber || payload.sellerId || id,
+            details: `10-point QC inspection: ${passedOverall ? 'PASS' : 'CORRECTION NEEDED'}`,
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `qualityInspections/${id}`);
+      }
+
+      return qcDoc;
+    },
+    [user, isAdmin, manufacturingRequests, settings, logAdminAction]
+  );
+
+  const updateManufacturingCategoriesAdmin = useCallback(
+    async (categories: CustomManufacturingCategory[]) => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const sorted = [...categories]
+        .sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0))
+        .map((c, idx) => ({ ...c, displayOrder: idx + 1 }));
+      await updateMarketplaceSettings({ customManufacturingCategories: sorted });
+      await logAdminAction({
+        action: 'manufacturing_categories_updated',
+        targetType: 'settings',
+        targetId: 'customManufacturingCategories',
+        targetLabel: 'Custom Manufacturing Categories',
+        details: `${sorted.length} categories saved (${sorted.filter((c) => !c.hidden).length} visible)`,
+      });
+    },
+    [isAdmin, updateMarketplaceSettings, logAdminAction]
+  );
+
   const value: StoreContextValue = {
     user,
     authReady,
@@ -2186,6 +3832,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     supportConversations,
     analyticsEvents,
     reviews,
+    manufacturingRequests,
+    qualityInspections,
     settings,
     cart,
     cartCount,
@@ -2209,6 +3857,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     removeFromCart,
     clearCart,
     searchProducts,
+    getShippingFeeForCountry,
     getCommissionRateForSeller,
     getSellerFinancials,
     placeOrder,
@@ -2226,6 +3875,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     deleteProduct,
     seedCatalogToCloud,
     updateOrderAdmin,
+    submitCustomerPaymentProof,
+    verifyOrderPaymentAdmin,
+    updateOrderShippingAdmin,
+    issueOrderRefundAdmin,
     deleteOrderAdmin,
     updateSellerAdmin,
     deleteSellerAdmin,
@@ -2239,6 +3892,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     updateSupportConversationAdmin,
     purgeExpiredSupportConversations,
     replyToInquiryAdmin,
+    submitManufacturingRequest,
+    trackManufacturingByNumberAndEmail,
+    assignManufacturerAdmin,
+    updateManufacturingStatusAdmin,
+    saveManufacturingQuotation,
+    respondToQuotationCustomer,
+    updateSampleOrder,
+    updateProductionProgress,
+    getManufacturingInternalNote,
+    saveManufacturingInternalNote,
+    submitQualityInspection,
+    updateManufacturingCategoriesAdmin,
   };
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;

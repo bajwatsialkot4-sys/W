@@ -23,6 +23,7 @@ import { getSellerTierLabel } from '../services/commissionUtils';
 import { OrderStatus, Product, SellerPrivate } from '../types/marketplace';
 import { sanitizeSafeUrl } from '../services/authUtils';
 import ProductImage from '../components/ProductImage';
+import { SellerManufacturingPanel } from '../components/SellerManufacturingPanel';
 import SEO from '../components/SEO';
 
 const CLOUDINARY_CLOUD_NAME = (import.meta.env.VITE_CLOUDINARY_CLOUD_NAME || '').trim();
@@ -36,9 +37,11 @@ const BUSINESS_TYPES = [
 ];
 
 const SELLER_ALLOWED_ORDER_STATUSES: OrderStatus[] = [
+  'New Order',
   'Order Received',
   'Confirmed',
   'Processing',
+  'Ready for Shipment',
   'Shipped',
 ];
 
@@ -59,12 +62,13 @@ export const SellerPanel: React.FC = () => {
     getSellerPrivateContact,
     updateSellerProfile,
     touchSellerLastActive,
+    manufacturingRequests,
   } = useStore();
 
   const mySeller = sellers.find((s) => user && s.ownerUid === user.uid);
-  const [tab, setTab] = useState<'overview' | 'products' | 'orders' | 'payouts' | 'settings'>(
-    'overview'
-  );
+  const [tab, setTab] = useState<
+    'overview' | 'products' | 'orders' | 'manufacturing' | 'payouts' | 'settings'
+  >('overview');
 
   // Product editor state
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
@@ -169,6 +173,9 @@ export const SellerPanel: React.FC = () => {
 
   const myProducts = products.filter((p) => p.sellerId === mySeller.id);
   const myOrders = sellerOrders.filter((so) => so.sellerId === mySeller.id);
+  const myAssignedMfgCount = manufacturingRequests.filter(
+    (r) => r.assignedSellerId === mySeller.id || (user?.uid && r.assignedSellerOwnerUid === user.uid)
+  ).length;
   const myPayouts = sellerPayouts.filter((p) => p.sellerId === mySeller.id);
   const financials = getSellerFinancials(mySeller.id);
   const commissionRate = getCommissionRateForSeller(mySeller.id);
@@ -473,6 +480,7 @@ export const SellerPanel: React.FC = () => {
             { id: 'overview', label: 'Overview & Earnings' },
             { id: 'products', label: `Products (${myProducts.length})` },
             { id: 'orders', label: `Orders (${myOrders.length})` },
+            { id: 'manufacturing', label: `Manufacturing & Quotes (${myAssignedMfgCount})` },
             { id: 'payouts', label: `Payouts & Reports (${myPayouts.length})` },
             { id: 'settings', label: 'Store Profile' },
           ].map((item) => (
@@ -1037,7 +1045,7 @@ export const SellerPanel: React.FC = () => {
               <div className="space-y-4">
                 {myOrders.map((so) => {
                   const statusValue = SELLER_ALLOWED_ORDER_STATUSES.includes(
-                    (so.orderStatus || 'Order Received') as OrderStatus
+                    (so.orderStatus || 'New Order') as OrderStatus
                   )
                     ? (so.orderStatus as OrderStatus)
                     : 'Processing';
@@ -1056,6 +1064,12 @@ export const SellerPanel: React.FC = () => {
                               · {so.authorizedCustomerEmail}
                             </span>
                           )}
+                          {(so.shippingCarrier || so.trackingNumber) && (
+                            <div className="text-[11px] text-emerald-700 font-semibold mt-0.5">
+                              Dispatch: {so.shippingCarrier || 'Courier'}{' '}
+                              {so.trackingNumber ? `(#${so.trackingNumber})` : ''}
+                            </div>
+                          )}
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
                           <button
@@ -1065,7 +1079,7 @@ export const SellerPanel: React.FC = () => {
                                 sellerPreparationConfirmed: !so.sellerPreparationConfirmed,
                               })
                             }
-                            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 font-bold uppercase border cursor-pointer ${
+                            className={`min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 font-bold uppercase border cursor-pointer ${
                               so.sellerPreparationConfirmed
                                 ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
                                 : 'bg-white border-gray-300 text-gray-700 hover:border-[#0D0F12]'
@@ -1084,7 +1098,7 @@ export const SellerPanel: React.FC = () => {
                             onChange={(e) =>
                               updateSellerOrderStatus(so.id, e.target.value as OrderStatus)
                             }
-                            className="min-h-[40px] border border-gray-300 px-2.5 py-1.5 font-semibold bg-white"
+                            className="min-h-[44px] border border-gray-300 px-2.5 py-1.5 font-semibold bg-white"
                           >
                             {SELLER_ALLOWED_ORDER_STATUSES.map((st) => (
                               <option key={st} value={st}>
@@ -1153,6 +1167,14 @@ export const SellerPanel: React.FC = () => {
               </div>
             )}
           </div>
+        )}
+
+        {/* MANUFACTURING & QUOTES */}
+        {tab === 'manufacturing' && (
+          <SellerManufacturingPanel
+            seller={mySeller}
+            onNotify={(msg) => setProfileNotice(msg)}
+          />
         )}
 
         {/* PAYOUTS & COMMISSION REPORTS */}

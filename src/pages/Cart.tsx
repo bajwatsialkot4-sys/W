@@ -12,9 +12,31 @@ import { doc, getDoc } from 'firebase/firestore';
 import { useStore } from '../context/StoreContext';
 import { db } from '../services/firebase';
 import { INTERNATIONAL_DESTINATIONS } from '../services/marketingUtils';
-import { CustomerProfile, Order } from '../types/marketplace';
+import { CustomerProfile, Order, PaymentMethodType } from '../types/marketplace';
 import ProductImage from '../components/ProductImage';
 import SEO from '../components/SEO';
+
+const PAYMENT_METHOD_OPTIONS: Array<{
+  id: PaymentMethodType;
+  label: string;
+  desc: string;
+}> = [
+  {
+    id: 'payoneer_link',
+    label: 'Payoneer Invoice Link (Recommended)',
+    desc: 'Receive an official Admin-verified Payoneer invoice link after stock & shipping check.',
+  },
+  {
+    id: 'bank_transfer',
+    label: 'International Bank / Wire Transfer',
+    desc: 'Settle via verified SWIFT / local bank instructions issued by Administration.',
+  },
+  {
+    id: 'card_gateway',
+    label: 'Card Payment Request (Pending Admin Link)',
+    desc: 'Request a hosted card checkout link once your order is reviewed. Zero card data collected here.',
+  },
+];
 
 export const Cart: React.FC = () => {
   const {
@@ -23,8 +45,7 @@ export const Cart: React.FC = () => {
     products,
     settings,
     cartSubtotal,
-    shippingCost,
-    cartTotal,
+    getShippingFeeForCountry,
     formatPrice,
     updateCartQuantity,
     updateCartOptions,
@@ -41,6 +62,10 @@ export const Cart: React.FC = () => {
   const [city, setCity] = useState('');
   const [address, setAddress] = useState('');
   const [postalCode, setPostalCode] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodType>('payoneer_link');
+
+  const shippingCost = getShippingFeeForCountry(country);
+  const cartTotal = cartSubtotal + shippingCost;
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -110,6 +135,7 @@ export const Cart: React.FC = () => {
         city,
         address,
         postalCode,
+        paymentMethod,
       });
       setConfirmedResult(result);
     } catch (err) {
@@ -152,12 +178,30 @@ export const Cart: React.FC = () => {
               <span className="font-bold text-[#B45309]">{order.paymentStatus}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-gray-500">Total (USD):</span>
+              <span className="text-gray-500">Subtotal:</span>
+              <span className="font-mono-num">{formatPrice(order.subtotal ?? order.total)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-gray-500">Shipping ({order.country}):</span>
+              <span className="font-mono-num">
+                {(order.shippingCost || 0) === 0 ? t.free : formatPrice(order.shippingCost || 0)}
+              </span>
+            </div>
+            <div className="flex justify-between pt-2 border-t border-gray-200">
+              <span className="font-bold text-[#0D0F12]">Total (USD):</span>
               <span className="font-mono-num font-bold">{formatPrice(order.total)}</span>
             </div>
           </div>
 
           <div className="border border-gray-200 p-4 text-xs text-gray-600 space-y-1.5 mb-6">
+            <div>
+              <span className="font-bold text-[#0D0F12]">Next Step — Payment Verification: </span>
+              Our team verifies stock &amp; shipping and releases your payment invoice link or bank instructions. Submit your transaction reference in{' '}
+              <Link to="/account" className="text-[#1D4ED8] font-bold underline">
+                My Account
+              </Link>{' '}
+              after paying.
+            </div>
             <div>
               <span className="font-bold text-[#0D0F12]">Email Notification Status: </span>
               {order.emailNotificationStatus}
@@ -174,7 +218,7 @@ export const Cart: React.FC = () => {
                 href={whatsappShareUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-2 bg-emerald-700 hover:bg-emerald-800 text-white px-5 py-3 text-xs font-bold uppercase tracking-widest"
+                className="min-h-[44px] inline-flex items-center gap-2 bg-emerald-700 hover:bg-emerald-800 text-white px-5 py-3 text-xs font-bold uppercase tracking-widest"
               >
                 <MessageCircle size={15} />
                 <span>Send Order Summary on WhatsApp</span>
@@ -182,13 +226,19 @@ export const Cart: React.FC = () => {
             )}
             <Link
               to={`/track-order?order=${encodeURIComponent(order.orderNumber)}`}
-              className="inline-flex items-center gap-2 bg-[#0D0F12] hover:bg-[#1D4ED8] text-white px-5 py-3 text-xs font-bold uppercase tracking-widest"
+              className="min-h-[44px] inline-flex items-center gap-2 bg-[#0D0F12] hover:bg-[#1D4ED8] text-white px-5 py-3 text-xs font-bold uppercase tracking-widest"
             >
               Track Order Status
             </Link>
             <Link
+              to="/account"
+              className="min-h-[44px] inline-flex items-center gap-2 border border-[#1D4ED8] text-[#1D4ED8] px-5 py-3 text-xs font-bold uppercase tracking-widest"
+            >
+              Submit Payment Proof
+            </Link>
+            <Link
               to="/products"
-              className="inline-flex items-center gap-2 border border-gray-300 px-5 py-3 text-xs font-bold uppercase tracking-widest text-[#0D0F12]"
+              className="min-h-[44px] inline-flex items-center gap-2 border border-gray-300 px-5 py-3 text-xs font-bold uppercase tracking-widest text-[#0D0F12]"
             >
               {t.continueShopping}
             </Link>
@@ -415,7 +465,9 @@ export const Cart: React.FC = () => {
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-gray-600">{t.shipping}</span>
+                    <span className="text-gray-600">
+                      {t.shipping}{country.trim() ? ` (${country.trim()})` : ''}
+                    </span>
                     <span className="font-mono-num font-semibold">
                       {shippingCost === 0 ? (
                         <span className="text-emerald-700 font-bold">{t.free}</span>
@@ -443,7 +495,7 @@ export const Cart: React.FC = () => {
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
                   placeholder={t.fullName}
-                  className="w-full border border-gray-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#0D0F12]"
+                  className="w-full min-h-[44px] border border-gray-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#0D0F12]"
                 />
 
                 <div className="grid sm:grid-cols-2 gap-3">
@@ -453,7 +505,7 @@ export const Cart: React.FC = () => {
                     value={customerEmail}
                     onChange={(e) => setCustomerEmail(e.target.value)}
                     placeholder={t.email}
-                    className="w-full border border-gray-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#0D0F12]"
+                    className="w-full min-h-[44px] border border-gray-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#0D0F12]"
                   />
                   <input
                     type="tel"
@@ -461,7 +513,7 @@ export const Cart: React.FC = () => {
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
                     placeholder={t.phone}
-                    className="w-full border border-gray-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#0D0F12]"
+                    className="w-full min-h-[44px] border border-gray-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#0D0F12]"
                   />
                 </div>
 
@@ -473,8 +525,8 @@ export const Cart: React.FC = () => {
                       list="wlord-country-list"
                       value={country}
                       onChange={(e) => setCountry(e.target.value)}
-                      placeholder={`${t.country} (e.g. United States, UK, Germany)`}
-                      className="w-full border border-gray-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#0D0F12]"
+                      placeholder={`${t.country} (e.g. United States, UK, Pakistan)`}
+                      className="w-full min-h-[44px] border border-gray-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#0D0F12]"
                     />
                     <datalist id="wlord-country-list">
                       {INTERNATIONAL_DESTINATIONS.map((c) => (
@@ -488,7 +540,7 @@ export const Cart: React.FC = () => {
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
                     placeholder={t.city}
-                    className="w-full border border-gray-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#0D0F12]"
+                    className="w-full min-h-[44px] border border-gray-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#0D0F12]"
                   />
                 </div>
 
@@ -498,7 +550,7 @@ export const Cart: React.FC = () => {
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
                   placeholder={t.address}
-                  className="w-full border border-gray-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#0D0F12]"
+                  className="w-full min-h-[44px] border border-gray-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#0D0F12]"
                 />
 
                 <input
@@ -506,8 +558,39 @@ export const Cart: React.FC = () => {
                   value={postalCode}
                   onChange={(e) => setPostalCode(e.target.value)}
                   placeholder={`${t.postalCode} (Optional)`}
-                  className="w-full border border-gray-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#0D0F12]"
+                  className="w-full min-h-[44px] border border-gray-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#0D0F12]"
                 />
+
+                <div className="space-y-2 pt-1">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#0D0F12]">
+                    Preferred Payment Method (Verified Manual Release)
+                  </div>
+                  <div className="space-y-2">
+                    {PAYMENT_METHOD_OPTIONS.map((opt) => (
+                      <label
+                        key={opt.id}
+                        className={`flex items-start gap-2.5 p-3 border text-xs cursor-pointer ${
+                          paymentMethod === opt.id
+                            ? 'border-[#1D4ED8] bg-blue-50/40'
+                            : 'border-gray-200 bg-white'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="paymentMethod"
+                          value={opt.id}
+                          checked={paymentMethod === opt.id}
+                          onChange={() => setPaymentMethod(opt.id)}
+                          className="mt-0.5"
+                        />
+                        <div>
+                          <div className="font-bold text-[#0D0F12]">{opt.label}</div>
+                          <div className="text-[11px] text-gray-600">{opt.desc}</div>
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+                </div>
 
                 <div className="bg-[#F8F9FA] border border-gray-200 p-3 text-[11px] text-gray-600 flex items-start gap-2">
                   <ShieldCheck size={15} className="text-[#1D4ED8] shrink-0 mt-0.5" />
@@ -521,9 +604,9 @@ export const Cart: React.FC = () => {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full bg-[#1D4ED8] hover:bg-blue-700 text-white py-4 text-xs font-bold uppercase tracking-widest transition-colors cursor-pointer disabled:opacity-50"
+                  className="w-full min-h-[48px] bg-[#1D4ED8] hover:bg-blue-700 text-white py-4 text-xs font-bold uppercase tracking-widest transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  {submitting ? 'Submitting Order...' : t.completeOrder}
+                  {submitting ? 'Validating & Submitting Order...' : t.completeOrder}
                 </button>
               </form>
             </div>

@@ -463,10 +463,10 @@ export const Home: React.FC = () => {
                 </p>
               </div>
               <Link
-                to="/wholesale"
+                to="/wholesale-orders"
                 className="text-xs font-bold uppercase tracking-widest text-[#1D4ED8]"
               >
-                Wholesale Desk →
+                Wholesale Orders →
               </Link>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
@@ -567,16 +567,22 @@ export const Home: React.FC = () => {
               </div>
               <div className="flex flex-wrap gap-3">
                 <Link
-                  to="/wholesale"
+                  to="/custom-manufacturing"
                   className="bg-[#0D0F12] hover:bg-[#1D4ED8] text-white px-6 py-3 text-xs font-bold uppercase tracking-widest transition-colors"
                 >
-                  Request Wholesale Quote
+                  Custom Manufacturing Studio
                 </Link>
                 <Link
-                  to="/become-a-seller"
+                  to="/wholesale-orders"
                   className="border border-[#0D0F12] hover:bg-[#0D0F12] hover:text-white text-[#0D0F12] px-6 py-3 text-xs font-bold uppercase tracking-widest transition-colors"
                 >
-                  {t.navBecomeSeller}
+                  Bulk Wholesale Orders
+                </Link>
+                <Link
+                  to="/request-sample"
+                  className="border border-gray-300 hover:border-[#0D0F12] text-[#0D0F12] px-6 py-3 text-xs font-bold uppercase tracking-widest transition-colors"
+                >
+                  Request Sample
                 </Link>
               </div>
             </div>

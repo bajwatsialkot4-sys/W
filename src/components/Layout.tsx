@@ -302,12 +302,24 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 {t.navShop}
               </Link>
               <Link
-                to="/wholesale"
+                to="/custom-manufacturing"
                 className="text-xs font-bold uppercase tracking-wider text-[#1D4ED8] hover:underline whitespace-nowrap shrink-0"
               >
-                Wholesale &amp; Custom
+                Custom Manufacturing
               </Link>
-              {CATEGORIES.slice(0, 6).map((cat) => (
+              <Link
+                to="/wholesale-orders"
+                className="text-xs font-bold uppercase tracking-wider text-[#0D0F12] hover:text-[#1D4ED8] whitespace-nowrap shrink-0"
+              >
+                Wholesale Orders
+              </Link>
+              <Link
+                to="/manufacturers"
+                className="text-xs font-semibold uppercase tracking-wider text-gray-700 hover:text-[#1D4ED8] whitespace-nowrap shrink-0"
+              >
+                Manufacturers
+              </Link>
+              {CATEGORIES.slice(0, 5).map((cat) => (
                 <Link
                   key={cat.id}
                   to={`/products?category=${cat.id}`}
@@ -382,7 +394,14 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               {[
                 { to: '/', label: t.navHome },
                 { to: '/products', label: t.navShop },
-                { to: '/wholesale', label: 'Custom & Wholesale' },
+                { to: '/custom-manufacturing', label: 'Custom Manufacturing' },
+                { to: '/wholesale-orders', label: 'Wholesale Orders' },
+                { to: '/request-sample', label: 'Request a Sample' },
+                { to: '/private-label', label: 'Private Label Program' },
+                { to: '/how-production-works', label: 'How Production Works' },
+                { to: '/quality-control', label: 'Quality Control & Inspection' },
+                { to: '/manufacturers', label: 'Verified Manufacturers' },
+                { to: '/wholesale', label: 'Bulk Quote Desk' },
                 { to: '/campaigns', label: 'Featured Campaigns' },
                 { to: '/track-order', label: t.navTrackOrder },
                 { to: '/seller-ranking', label: t.navSellers },
@@ -570,13 +589,43 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
             </h3>
             <ul className="space-y-2 text-xs">
               <li>
-                <Link to="/wholesale" className="hover:text-white transition-colors">
-                  Custom &amp; Wholesale Quotes
+                <Link to="/custom-manufacturing" className="hover:text-white transition-colors">
+                  Custom Clothing Manufacturing
                 </Link>
               </li>
               <li>
-                <Link to="/campaigns" className="hover:text-white transition-colors">
-                  International Campaigns
+                <Link to="/wholesale-orders" className="hover:text-white transition-colors">
+                  Wholesale Bulk Orders
+                </Link>
+              </li>
+              <li>
+                <Link to="/request-sample" className="hover:text-white transition-colors">
+                  Request Sample
+                </Link>
+              </li>
+              <li>
+                <Link to="/private-label" className="hover:text-white transition-colors">
+                  Private Label Clothing
+                </Link>
+              </li>
+              <li>
+                <Link to="/how-production-works" className="hover:text-white transition-colors">
+                  How Production Works
+                </Link>
+              </li>
+              <li>
+                <Link to="/quality-control" className="hover:text-white transition-colors">
+                  Quality Control &amp; 10-Point QC
+                </Link>
+              </li>
+              <li>
+                <Link to="/manufacturers" className="hover:text-white transition-colors">
+                  Verified Manufacturers Directory
+                </Link>
+              </li>
+              <li>
+                <Link to="/wholesale" className="hover:text-white transition-colors">
+                  Wholesale Quote Desk
                 </Link>
               </li>
               <li>
@@ -585,18 +634,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                 </Link>
               </li>
               <li>
-                <Link to="/register-seller" className="hover:text-white transition-colors">
-                  Seller Registration Form
-                </Link>
-              </li>
-              <li>
                 <Link to="/seller-login" className="hover:text-white transition-colors">
                   {t.navSellerLogin}
-                </Link>
-              </li>
-              <li>
-                <Link to="/seller-ranking" className="hover:text-white transition-colors">
-                  Verified Sellers &amp; Rankings
                 </Link>
               </li>
               <li>

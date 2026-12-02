@@ -6,9 +6,107 @@ import net from 'node:net';
 import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
+import { EXPANDED_CATALOG_PRODUCTS } from './src/data/expandedCatalog';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+
+// Non-secret Firebase project identifiers used strictly for read-only public REST catalog/settings lookup
+let FIREBASE_REST_BASE = '';
+try {
+  const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+  if (fs.existsSync(cfgPath)) {
+    const rawCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+      projectId?: string;
+      firestoreDatabaseId?: string;
+    };
+    if (rawCfg.projectId) {
+      const dbId = rawCfg.firestoreDatabaseId || '(default)';
+      FIREBASE_REST_BASE = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+        rawCfg.projectId
+      )}/databases/${encodeURIComponent(dbId)}/documents`;
+    }
+  }
+} catch {
+  FIREBASE_REST_BASE = '';
+}
+
+interface ServerCatalogItem {
+  id: string;
+  name: string;
+  price: number;
+  salePrice?: number;
+  stock: number;
+  status?: string;
+}
+
+const CORE_SEEDED_PRICE_BOOK: ServerCatalogItem[] = [
+  { id: 'wl-fashion-hoodie-55', name: 'Fashion Hoodie', price: 55, stock: 250, status: 'active' },
+  { id: 'wl-tracksuit-75', name: 'Pro Tracksuit Set', price: 75, stock: 180, status: 'active' },
+  { id: 'wl-basic-tshirt-20', name: 'Basic T-Shirt', price: 20, stock: 600, status: 'active' },
+  { id: 'wl-graphic-tshirt-25', name: 'Graphic T-Shirt', price: 25, stock: 480, status: 'active' },
+  { id: 'wl-classic-hoodie-45', name: 'Pullover Fleece Hoodie', price: 45, stock: 320, status: 'active' },
+  { id: 'wl-sports-jacket-65', name: 'All-Weather Sports Jacket', price: 65, stock: 150, status: 'active' },
+  { id: 'wl-leather-jacket-120', name: 'Full-Grain Sialkot Leather Jacket', price: 120, stock: 75, status: 'active' },
+  { id: 'wl-bomber-jacket-85', name: 'Varsity & Bomber Flight Jacket', price: 85, stock: 90, status: 'active' },
+  { id: 'wl-football-kit-48', name: 'Pro Match Football Jersey & Supporter Kit', price: 48, salePrice: 42, stock: 400, status: 'active' },
+  { id: 'wl-basketball-uniform-40', name: 'Elite Sublimated Basketball Uniform', price: 40, stock: 500, status: 'active' },
+  { id: 'wl-american-football-35', name: 'Heavy-Duty American Football Jersey', price: 35, stock: 350, status: 'active' },
+  { id: 'wl-ice-hockey-42', name: 'Pro Rink Ice Hockey Jersey', price: 42, stock: 220, status: 'active' },
+  { id: 'wl-baseball-jersey-35', name: 'Button-Down Pro Baseball Jersey', price: 35, stock: 270, status: 'active' },
+  { id: 'wl-embroidered-cap-28', name: '3D Embroidered Structured Cap', price: 28, stock: 420, status: 'active' },
+  { id: 'wl-athletic-shorts-30', name: 'Quick-Dry Performance Shorts', price: 30, stock: 390, status: 'active' },
+  { id: 'wl-custom-oem-program-95', name: 'Private Label Custom Clothing & OEM Pack', price: 95, stock: 100, status: 'active' },
+];
+
+const SERVER_SEEDED_MAP = new Map<string, ServerCatalogItem>();
+for (const p of CORE_SEEDED_PRICE_BOOK) {
+  SERVER_SEEDED_MAP.set(p.id, p);
+}
+for (const p of EXPANDED_CATALOG_PRODUCTS) {
+  SERVER_SEEDED_MAP.set(p.id, {
+    id: p.id,
+    name: p.name,
+    price: p.price,
+    salePrice: p.salePrice,
+    stock: p.stock,
+    status: p.status,
+  });
+}
+
+function decodeFirestoreField(field: Record<string, unknown> | undefined): unknown {
+  if (!field || typeof field !== 'object') return undefined;
+  if ('stringValue' in field) return field.stringValue;
+  if ('doubleValue' in field) return Number(field.doubleValue);
+  if ('integerValue' in field) return Number(field.integerValue);
+  if ('booleanValue' in field) return Boolean(field.booleanValue);
+  if ('mapValue' in field && field.mapValue && typeof field.mapValue === 'object') {
+    const rawMap = (field.mapValue as { fields?: Record<string, Record<string, unknown>> }).fields || {};
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(rawMap)) {
+      out[k] = decodeFirestoreField(v);
+    }
+    return out;
+  }
+  return undefined;
+}
+
+async function fetchPublicFirestoreDoc(docPath: string): Promise<Record<string, unknown> | null> {
+  if (!FIREBASE_REST_BASE) return null;
+  try {
+    const res = await fetch(`${FIREBASE_REST_BASE}/${docPath}`);
+    if (!res.ok) return null;
+    const json = (await res.json()) as { fields?: Record<string, Record<string, unknown>> };
+    if (!json.fields) return null;
+    const decoded: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(json.fields)) {
+      decoded[k] = decodeFirestoreField(v);
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
+}
 
 const ALLOWED_GEMINI_MODELS = new Set([
   'gemini-4-hydrogen',
@@ -495,6 +593,156 @@ async function createApp() {
         statusText: 'Configured email webhook could not be reached — delivery not confirmed.',
       });
     }
+  });
+
+  // Server-side authoritative order price, shipping threshold, country shipping rate & stock validation
+  app.post('/api/orders/validate', async (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    if (isRateLimited(ip)) {
+      res.status(429).json({ valid: false, message: 'Too many validation requests. Wait a moment.' });
+      return;
+    }
+
+    const body = req.body as {
+      country?: string;
+      discountAmount?: number;
+      items?: Array<{ productId?: string; quantity?: number; unitPrice?: number; name?: string }>;
+    };
+
+    if (!body || !Array.isArray(body.items) || body.items.length === 0 || body.items.length > 50) {
+      res.status(400).json({ valid: false, message: 'Order must contain 1 to 50 valid items.' });
+      return;
+    }
+
+    const settingsDoc = await fetchPublicFirestoreDoc('settings/marketplace');
+    const freeShippingThreshold =
+      typeof settingsDoc?.freeShippingThreshold === 'number' && settingsDoc.freeShippingThreshold >= 0
+        ? settingsDoc.freeShippingThreshold
+        : 100;
+    const standardShippingFee =
+      typeof settingsDoc?.standardShippingFee === 'number' && settingsDoc.standardShippingFee >= 0
+        ? settingsDoc.standardShippingFee
+        : 15;
+    const DEFAULT_SERVER_COUNTRY_RATES: Record<string, number> = {
+      Pakistan: 6,
+      UAE: 14,
+      UK: 16,
+      US: 18,
+      Germany: 16,
+      Canada: 18,
+    };
+    const countryRates =
+      settingsDoc?.countryShippingRates && typeof settingsDoc.countryShippingRates === 'object'
+        ? (settingsDoc.countryShippingRates as Record<string, number>)
+        : DEFAULT_SERVER_COUNTRY_RATES;
+
+    let subtotal = 0;
+    const validatedItems: Array<{
+      productId: string;
+      name: string;
+      quantity: number;
+      unitPrice: number;
+      lineTotal: number;
+    }> = [];
+
+    for (const rawItem of body.items) {
+      const productId = typeof rawItem.productId === 'string' ? rawItem.productId.trim() : '';
+      const qty = Math.floor(Number(rawItem.quantity));
+      if (!productId || !/^[a-zA-Z0-9_-]{1,128}$/.test(productId)) {
+        res.status(400).json({ valid: false, message: 'Invalid product ID in cart.' });
+        return;
+      }
+      if (!Number.isFinite(qty) || qty < 1 || qty > 10000) {
+        res.status(400).json({ valid: false, message: `Invalid quantity for product ${productId}.` });
+        return;
+      }
+
+      const liveDoc = await fetchPublicFirestoreDoc(`products/${encodeURIComponent(productId)}`);
+      const fallback = SERVER_SEEDED_MAP.get(productId);
+      const catalogSource: ServerCatalogItem | null = liveDoc
+        ? {
+            id: productId,
+            name: String(liveDoc.name || fallback?.name || rawItem.name || productId),
+            price: Number(liveDoc.price),
+            salePrice: typeof liveDoc.salePrice === 'number' ? liveDoc.salePrice : undefined,
+            stock: Number(liveDoc.stock ?? 0),
+            status: typeof liveDoc.status === 'string' ? liveDoc.status : 'active',
+          }
+        : fallback || null;
+
+      if (!catalogSource || !Number.isFinite(catalogSource.price) || catalogSource.price <= 0) {
+        res.status(400).json({
+          valid: false,
+          message: `Product "${rawItem.name || productId}" could not be verified in catalog.`,
+        });
+        return;
+      }
+
+      if (catalogSource.status && catalogSource.status !== 'active') {
+        res.status(400).json({
+          valid: false,
+          message: `"${catalogSource.name}" is currently unavailable for purchase.`,
+        });
+        return;
+      }
+
+      if (catalogSource.stock <= 0 || qty > catalogSource.stock) {
+        res.status(400).json({
+          valid: false,
+          message: `Only ${Math.max(0, catalogSource.stock)} unit(s) available for "${catalogSource.name}".`,
+        });
+        return;
+      }
+
+      const authoritativeUnit =
+        typeof catalogSource.salePrice === 'number' &&
+        catalogSource.salePrice > 0 &&
+        catalogSource.salePrice < catalogSource.price
+          ? Number(catalogSource.salePrice.toFixed(2))
+          : Number(catalogSource.price.toFixed(2));
+
+      const lineTotal = Number((authoritativeUnit * qty).toFixed(2));
+      subtotal = Number((subtotal + lineTotal).toFixed(2));
+      validatedItems.push({
+        productId,
+        name: catalogSource.name,
+        quantity: qty,
+        unitPrice: authoritativeUnit,
+        lineTotal,
+      });
+    }
+
+    const discount = 0; // Server ignores arbitrary client-submitted discount until coupon table is enabled
+    const discountedSubtotal = Math.max(0, Number((subtotal - discount).toFixed(2)));
+
+    let shippingCost = 0;
+    if (discountedSubtotal > 0 && discountedSubtotal < freeShippingThreshold) {
+      const cleanCountry = (body.country || '').trim().toLowerCase();
+      let matchedCountryFee: number | null = null;
+      if (cleanCountry) {
+        for (const [k, v] of Object.entries(countryRates)) {
+          if (k.trim().toLowerCase() === cleanCountry && Number.isFinite(Number(v)) && Number(v) >= 0) {
+            matchedCountryFee = Number(Number(v).toFixed(2));
+            break;
+          }
+        }
+      }
+      shippingCost = matchedCountryFee !== null ? matchedCountryFee : Number(standardShippingFee.toFixed(2));
+    }
+
+    const total = Number((discountedSubtotal + shippingCost).toFixed(2));
+
+    res.json({
+      valid: true,
+      currencyCode: 'USD',
+      freeShippingThreshold,
+      items: validatedItems,
+      subtotal,
+      discount,
+      shippingCost,
+      total,
+      verifiedAt: new Date().toISOString(),
+    });
   });
 
   if (!IS_PROD) {

@@ -3,22 +3,29 @@ import {
   AlertTriangle,
   BarChart3,
   Check,
+  CreditCard,
   Database,
+  DollarSign,
   Download,
   Edit2,
+  ExternalLink,
+  Factory,
   FileCheck2,
   Globe,
   HardDrive,
   LogOut,
+  MessageCircle,
   Package,
   Plus,
   RotateCcw,
+  Send,
   Settings,
   ShieldCheck,
   ShoppingCart,
   Store,
   Trash2,
   TrendingUp,
+  Truck,
   Upload,
   Users,
 } from 'lucide-react';
@@ -31,9 +38,13 @@ import {
   sanitizeSafeUrl,
 } from '../services/authUtils';
 import {
+  ADMIN_ORDER_STATUS_OPTIONS,
   clampGoldCommissionRate,
   GOLD_COMMISSION_RANGE,
+  isOrderPaidRevenue,
+  isOrderPendingPayment,
   isProductPubliclyVisible,
+  normalizeOrderStatusForTimeline,
 } from '../services/commissionUtils';
 import {
   BackupRestoreReport,
@@ -53,11 +64,14 @@ import {
   HomepageSectionConfig,
   Order,
   OrderStatus,
+  PaymentMethodType,
   PaymentStatus,
   Product,
   SocialLinksConfig,
 } from '../types/marketplace';
+import AdminFinancialDashboard from '../components/AdminFinancialDashboard';
 import AdminSellerControlCenter from '../components/AdminSellerControlCenter';
+import AdminManufacturingHub from '../components/AdminManufacturingHub';
 import ProductImage from '../components/ProductImage';
 import SEO from '../components/SEO';
 
@@ -65,6 +79,9 @@ type AdminTab =
   | 'overview'
   | 'products'
   | 'orders'
+  | 'manufacturing'
+  | 'shipping'
+  | 'finance'
   | 'sellers'
   | 'customers'
   | 'settings'
@@ -93,12 +110,16 @@ export const Admin: React.FC = () => {
     customers,
     inquiries,
     analyticsEvents,
+    manufacturingRequests,
     settings,
     formatPrice,
     addOrUpdateProduct,
     deleteProduct,
     seedCatalogToCloud,
     updateOrderAdmin,
+    verifyOrderPaymentAdmin,
+    updateOrderShippingAdmin,
+    issueOrderRefundAdmin,
     deleteOrderAdmin,
     updateMarketplaceSettings,
   } = useStore();
@@ -135,9 +156,40 @@ export const Admin: React.FC = () => {
   // Order detail modal/inline editor state
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [orderSearch, setOrderSearch] = useState('');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<string>('all');
+  const [paymentMethodDraft, setPaymentMethodDraft] = useState<PaymentMethodType>('payoneer_link');
   const [paymentLinkDraft, setPaymentLinkDraft] = useState('');
   const [paymentNotesDraft, setPaymentNotesDraft] = useState('');
+  const [paymentRefDraft, setPaymentRefDraft] = useState('');
   const [internalNotesDraft, setInternalNotesDraft] = useState('');
+  const [discountDraft, setDiscountDraft] = useState('0');
+  const [refundDraft, setRefundDraft] = useState('0');
+  const [carrierDraft, setCarrierDraft] = useState('');
+  const [trackingNumDraft, setTrackingNumDraft] = useState('');
+  const [trackingUrlDraft, setTrackingUrlDraft] = useState('');
+  const [shippingExpenseDraft, setShippingExpenseDraft] = useState('0');
+  const [shippingNotesDraft, setShippingNotesDraft] = useState('');
+  const [adminNoteDraft, setAdminNoteDraft] = useState('');
+  const [lastWhatsappShareUrl, setLastWhatsappShareUrl] = useState<string | undefined>(undefined);
+
+  // Shipping Dispatch tab state
+  const [shippingQueueFilter, setShippingQueueFilter] = useState<
+    'awaiting_dispatch' | 'ready' | 'shipped' | 'delivered'
+  >('awaiting_dispatch');
+  const [dispatchEdits, setDispatchEdits] = useState<
+    Record<
+      string,
+      {
+        carrier: string;
+        trackingNumber: string;
+        trackingUrl: string;
+        shippingExpense: string;
+        shippingNotes: string;
+      }
+    >
+  >({});
+  const [newCountryName, setNewCountryName] = useState('');
+  const [newCountryRate, setNewCountryRate] = useState('');
 
   // Inquiries filter
   const [inquiryFilter, setInquiryFilter] = useState<'all' | 'wholesale' | 'contact' | 'newsletter'>('all');
@@ -146,6 +198,8 @@ export const Admin: React.FC = () => {
   const [settingsDraft, setSettingsDraft] = useState(() => ({
     ...DEFAULT_MARKETPLACE_SETTINGS,
     ...settings,
+    countryShippingRates:
+      settings.countryShippingRates || DEFAULT_MARKETPLACE_SETTINGS.countryShippingRates || {},
     homepageSections: {
       ...DEFAULT_MARKETPLACE_SETTINGS.homepageSections!,
       ...(settings.homepageSections || {}),
@@ -181,14 +235,55 @@ export const Admin: React.FC = () => {
 
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
-    if (!q) return orders;
-    return orders.filter(
-      (o) =>
+    return orders.filter((o) => {
+      if (orderStatusFilter === 'pending_payment' && !isOrderPendingPayment(o)) return false;
+      if (orderStatusFilter === 'paid' && !isOrderPaidRevenue(o)) return false;
+      if (
+        orderStatusFilter === 'ready_ship' &&
+        normalizeOrderStatusForTimeline(o.orderStatus) !== 'Ready for Shipment'
+      ) {
+        return false;
+      }
+      if (
+        orderStatusFilter === 'shipped' &&
+        !['Shipped', 'Delivered'].includes(normalizeOrderStatusForTimeline(o.orderStatus))
+      ) {
+        return false;
+      }
+      if (
+        orderStatusFilter === 'cancelled' &&
+        o.orderStatus !== 'Cancelled' &&
+        o.orderStatus !== 'Refunded'
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         o.orderNumber.toLowerCase().includes(q) ||
         o.customerName.toLowerCase().includes(q) ||
-        o.customerEmail.toLowerCase().includes(q)
-    );
-  }, [orders, orderSearch]);
+        o.customerEmail.toLowerCase().includes(q) ||
+        (o.paymentReference || '').toLowerCase().includes(q) ||
+        (o.trackingNumber || '').toLowerCase().includes(q)
+      );
+    });
+  }, [orders, orderSearch, orderStatusFilter]);
+
+  const shippingQueueOrders = useMemo(() => {
+    return orders.filter((o) => {
+      if (o.orderStatus === 'Cancelled' || o.orderStatus === 'Refunded') return false;
+      const norm = normalizeOrderStatusForTimeline(o.orderStatus);
+      if (shippingQueueFilter === 'awaiting_dispatch') {
+        return (
+          norm === 'Payment Confirmed' ||
+          norm === 'Processing' ||
+          norm === 'Ready for Shipment'
+        );
+      }
+      if (shippingQueueFilter === 'ready') return norm === 'Ready for Shipment';
+      if (shippingQueueFilter === 'shipped') return norm === 'Shipped';
+      return norm === 'Delivered';
+    });
+  }, [orders, shippingQueueFilter]);
 
   const adminFilteredProducts = useMemo(() => {
     const q = adminProductSearch.trim().toLowerCase();
@@ -231,7 +326,7 @@ export const Admin: React.FC = () => {
     const addToCart = analyticsEvents.filter((e) => e.eventType === 'add_to_cart').length;
     const checkoutStarts = analyticsEvents.filter((e) => e.eventType === 'checkout_start').length;
     const orderCompletes = analyticsEvents.filter((e) => e.eventType === 'order_complete').length;
-    const paidOrders = orders.filter((o) => o.paymentStatus === 'Paid').length;
+    const paidOrders = orders.filter((o) => isOrderPaidRevenue(o)).length;
     const conversionRate =
       pageViews > 0 ? Number(((orderCompletes / pageViews) * 100).toFixed(2)) : 0;
     return {
@@ -450,12 +545,23 @@ export const Admin: React.FC = () => {
 
   const openOrderEditor = (o: Order) => {
     setSelectedOrder(o);
+    setPaymentMethodDraft(o.paymentMethod || 'payoneer_link');
     setPaymentLinkDraft(o.paymentLink || '');
     setPaymentNotesDraft(o.paymentInstructions || '');
+    setPaymentRefDraft(o.paymentReference || '');
     setInternalNotesDraft(o.internalNotes || '');
+    setDiscountDraft(String(o.discount || 0));
+    setRefundDraft(String(o.refundAmount || 0));
+    setCarrierDraft(o.shippingCarrier || '');
+    setTrackingNumDraft(o.trackingNumber || '');
+    setTrackingUrlDraft(o.trackingUrl || '');
+    setShippingExpenseDraft(String(o.shippingExpense || 0));
+    setShippingNotesDraft(o.shippingNotes || '');
+    setAdminNoteDraft('');
+    setLastWhatsappShareUrl(undefined);
   };
 
-  const handleSaveOrderDetails = async () => {
+  const handleSaveOrderDetails = async (notifyInvoice = false) => {
     if (!selectedOrder) return;
     const rawLink = paymentLinkDraft.trim();
     const safeLink = rawLink ? sanitizeSafeUrl(rawLink) : '';
@@ -463,17 +569,62 @@ export const Admin: React.FC = () => {
       notify('Invalid payment link: only https:// or http:// links are permitted.');
       return;
     }
-    await updateOrderAdmin(selectedOrder.id, {
-      paymentLink: safeLink,
-      paymentInstructions: paymentNotesDraft.trim(),
-      internalNotes: internalNotesDraft.trim(),
-    });
-    notify(`Updated payment details for ${selectedOrder.orderNumber}.`);
-    setSelectedOrder(null);
+    const rawTrack = trackingUrlDraft.trim();
+    const safeTrack = rawTrack ? sanitizeSafeUrl(rawTrack) : '';
+    if (rawTrack && !safeTrack) {
+      notify('Invalid carrier tracking URL: only https:// or http:// links are permitted.');
+      return;
+    }
+    const subtotalVal = Number(selectedOrder.subtotal ?? selectedOrder.total);
+    const shippingVal = Number(selectedOrder.shippingCost || 0);
+    const cleanDiscount = Math.max(0, Math.min(subtotalVal, Number(discountDraft) || 0));
+    const recomputedTotal = Math.max(
+      0,
+      Number((subtotalVal - cleanDiscount + shippingVal).toFixed(2))
+    );
+    const res = await updateOrderAdmin(
+      selectedOrder.id,
+      {
+        paymentMethod: paymentMethodDraft,
+        paymentLink: safeLink,
+        paymentInstructions: paymentNotesDraft.trim(),
+        paymentReference: paymentRefDraft.trim(),
+        internalNotes: internalNotesDraft.trim(),
+        discount: cleanDiscount,
+        total: recomputedTotal,
+        shippingCarrier: carrierDraft.trim(),
+        trackingNumber: trackingNumDraft.trim(),
+        trackingUrl: safeTrack,
+        shippingExpense: Math.max(0, Number(shippingExpenseDraft) || 0),
+        shippingNotes: shippingNotesDraft.trim(),
+        ...(notifyInvoice && safeLink && selectedOrder.paymentStatus !== 'Payment Confirmed' && selectedOrder.paymentStatus !== 'Paid'
+          ? { orderStatus: 'Awaiting Payment' as OrderStatus, paymentStatus: 'Awaiting Payment' as PaymentStatus }
+          : {}),
+      },
+      {
+        note: adminNoteDraft.trim() || (notifyInvoice ? 'Admin issued invoice & payment instructions' : 'Admin updated order details'),
+        notifyStage: notifyInvoice ? 'awaitingPayment' : undefined,
+      }
+    );
+    if (res && res.whatsappShareUrl) {
+      setLastWhatsappShareUrl(res.whatsappShareUrl);
+    }
+    notify(
+      notifyInvoice
+        ? `Updated & dispatched notification for ${selectedOrder.orderNumber}.`
+        : `Saved order updates for ${selectedOrder.orderNumber}.`
+    );
+    if (!notifyInvoice) setSelectedOrder(null);
   };
 
+  const confirmedPaidRevenue = orders
+    .filter((o) => isOrderPaidRevenue(o))
+    .reduce((acc, o) => acc + (o.total || 0), 0);
+  const pendingOrdersVolume = orders
+    .filter((o) => isOrderPendingPayment(o))
+    .reduce((acc, o) => acc + (o.total || 0), 0);
   const totalRevenue = orders
-    .filter((o) => o.orderStatus !== 'Cancelled')
+    .filter((o) => o.orderStatus !== 'Cancelled' && o.orderStatus !== 'Refunded')
     .reduce((acc, o) => acc + (o.total || 0), 0);
 
   return (
@@ -530,13 +681,20 @@ export const Admin: React.FC = () => {
         <div className="bg-white border border-gray-200 flex overflow-x-auto">
           {[
             { id: 'overview', label: 'Overview', icon: Package },
+            { id: 'orders', label: `Orders & Pay (${orders.length})`, icon: ShoppingCart },
+            {
+              id: 'manufacturing',
+              label: `Manufacturing (${manufacturingRequests.length})`,
+              icon: Factory,
+            },
+            { id: 'shipping', label: 'Shipping', icon: Truck },
+            { id: 'finance', label: 'Financials', icon: DollarSign },
             { id: 'products', label: `Products (${products.length})`, icon: Plus },
-            { id: 'orders', label: `Orders (${orders.length})`, icon: ShoppingCart },
             { id: 'sellers', label: `Sellers (${sellers.length})`, icon: Store },
-            { id: 'customers', label: `Customers & Inquiries (${customers.length + inquiries.length})`, icon: Users },
-            { id: 'settings', label: 'Website Settings', icon: Settings },
-            { id: 'analytics', label: 'Real Analytics', icon: BarChart3 },
-            { id: 'backup', label: 'Backup & Recovery', icon: HardDrive },
+            { id: 'customers', label: `Customers (${customers.length + inquiries.length})`, icon: Users },
+            { id: 'settings', label: 'Settings', icon: Settings },
+            { id: 'analytics', label: 'Analytics', icon: BarChart3 },
+            { id: 'backup', label: 'Backup', icon: HardDrive },
           ].map((item) => {
             const Icon = item.icon;
             return (
@@ -549,6 +707,10 @@ export const Admin: React.FC = () => {
                     setSettingsDraft({
                       ...DEFAULT_MARKETPLACE_SETTINGS,
                       ...settings,
+                      countryShippingRates:
+                        settings.countryShippingRates ||
+                        DEFAULT_MARKETPLACE_SETTINGS.countryShippingRates ||
+                        {},
                       homepageSections: {
                         ...DEFAULT_MARKETPLACE_SETTINGS.homepageSections!,
                         ...(settings.homepageSections || {}),
@@ -560,7 +722,7 @@ export const Admin: React.FC = () => {
                     });
                   }
                 }}
-                className={`px-5 py-3.5 text-xs font-bold uppercase tracking-wider whitespace-nowrap flex items-center gap-2 border-b-2 cursor-pointer ${
+                className={`min-h-[46px] px-4 sm:px-5 py-3 text-xs font-bold uppercase tracking-wider whitespace-nowrap flex items-center gap-2 border-b-2 cursor-pointer ${
                   tab === item.id
                     ? 'border-[#1D4ED8] text-[#1D4ED8] bg-blue-50/40'
                     : 'border-transparent text-gray-600 hover:text-[#0D0F12]'
@@ -578,19 +740,25 @@ export const Admin: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white border border-gray-200 p-5">
               <div className="text-xs font-bold uppercase text-gray-500 mb-1">
-                Total Order Volume
+                Confirmed Paid Revenue
               </div>
-              <div className="font-mono-num text-3xl font-bold">{formatPrice(totalRevenue)}</div>
-              <div className="text-xs text-gray-500 mt-1">{orders.length} total orders</div>
+              <div className="font-mono-num text-3xl font-bold text-emerald-700">
+                {formatPrice(confirmedPaidRevenue)}
+              </div>
+              <div className="text-xs text-gray-500 mt-1">
+                Gross Volume: <span className="font-mono-num">{formatPrice(totalRevenue)}</span> ({orders.length} orders)
+              </div>
             </div>
             <div className="bg-white border border-gray-200 p-5">
               <div className="text-xs font-bold uppercase text-gray-500 mb-1">
-                Awaiting Admin Review
+                Pending Payment Verification
               </div>
               <div className="font-mono-num text-3xl font-bold text-[#B45309]">
-                {orders.filter((o) => o.paymentStatus === 'Awaiting Review').length}
+                {orders.filter((o) => isOrderPendingPayment(o)).length}
               </div>
-              <div className="text-xs text-gray-500 mt-1">Orders needing invoice / review</div>
+              <div className="text-xs text-gray-500 mt-1">
+                Pending Value: <span className="font-mono-num">{formatPrice(pendingOrdersVolume)}</span>
+              </div>
             </div>
             <div className="bg-white border border-gray-200 p-5">
               <div className="text-xs font-bold uppercase text-gray-500 mb-1">
@@ -941,55 +1109,97 @@ export const Admin: React.FC = () => {
         {/* ORDERS */}
         {tab === 'orders' && (
           <div className="space-y-6">
-            <div className="bg-white border border-gray-200 p-5 flex flex-wrap items-center justify-between gap-4">
-              <h2 className="font-display text-2xl font-extrabold uppercase">
-                Orders &amp; Payment Verification
-              </h2>
-              <input
-                type="text"
-                value={orderSearch}
-                onChange={(e) => setOrderSearch(e.target.value)}
-                placeholder="Search Order ID, Buyer Name, or Email..."
-                className="border border-gray-300 px-3 py-2 text-sm w-full sm:w-72"
-              />
+            <div className="bg-white border border-gray-200 p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="font-display text-2xl font-extrabold uppercase">
+                  Orders &amp; Payment Verification
+                </h2>
+                <input
+                  type="text"
+                  value={orderSearch}
+                  onChange={(e) => setOrderSearch(e.target.value)}
+                  placeholder="Search Order #, Name, Email, Payment Ref..."
+                  className="min-h-[44px] border border-gray-300 px-3 py-2 text-sm w-full sm:w-80"
+                />
+              </div>
+              <div className="flex flex-wrap gap-2 text-xs font-bold uppercase">
+                {[
+                  ['all', `All (${orders.length})`],
+                  ['pending_payment', 'Needs Payment Check'],
+                  ['paid', 'Paid'],
+                  ['ready_ship', 'Ready to Ship'],
+                  ['shipped', 'Shipped / Delivered'],
+                  ['cancelled', 'Cancelled / Refunded'],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setOrderStatusFilter(key)}
+                    className={`min-h-[40px] px-3 py-1.5 border cursor-pointer ${
+                      orderStatusFilter === key
+                        ? 'bg-[#0D0F12] text-white border-[#0D0F12]'
+                        : 'bg-white text-gray-700 border-gray-300'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {selectedOrder && (
-              <div className="bg-white border-2 border-[#1D4ED8] p-6 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="font-display text-xl font-extrabold uppercase">
-                    Manage Payment &amp; Review — {selectedOrder.orderNumber}
-                  </h3>
+              <div className="bg-white border-2 border-[#1D4ED8] p-5 sm:p-6 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase tracking-widest text-[#1D4ED8]">
+                      Order Management &amp; Payment Verification
+                    </span>
+                    <h3 className="font-display text-2xl font-extrabold uppercase">
+                      {selectedOrder.orderNumber} — {selectedOrder.customerName}
+                    </h3>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setSelectedOrder(null)}
-                    className="text-xs underline cursor-pointer"
+                    className="min-h-[44px] px-4 border border-gray-300 text-xs font-bold uppercase cursor-pointer"
                   >
                     Close
                   </button>
                 </div>
 
+                {/* Buyer, Items & Submitted Payment Proof */}
                 <div className="grid md:grid-cols-2 gap-4 text-xs bg-[#F8F9FA] p-4 border border-gray-200">
-                  <div>
-                    <div className="font-bold uppercase text-gray-500 mb-1">
-                      Customer &amp; Shipping
+                  <div className="space-y-1">
+                    <div className="font-bold uppercase text-gray-500">
+                      Customer &amp; Shipping Address
                     </div>
-                    <p className="font-bold">{selectedOrder.customerName}</p>
+                    <p className="font-bold text-sm">{selectedOrder.customerName}</p>
                     <p>{selectedOrder.customerEmail}</p>
                     <p>{selectedOrder.customerPhone}</p>
                     <p>
                       {selectedOrder.address}, {selectedOrder.city}, {selectedOrder.country}{' '}
                       {selectedOrder.postalCode}
                     </p>
+                    <div className="pt-2 font-mono-num space-y-0.5 text-[11px]">
+                      <div>Subtotal: {formatPrice(selectedOrder.subtotal ?? selectedOrder.total)}</div>
+                      <div>Shipping: {formatPrice(selectedOrder.shippingCost || 0)}</div>
+                      {(selectedOrder.discount || 0) > 0 && (
+                        <div>Discount: −{formatPrice(selectedOrder.discount || 0)}</div>
+                      )}
+                      <div className="font-bold text-sm text-[#0D0F12]">
+                        Total: {formatPrice(selectedOrder.total)}
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <div className="font-bold uppercase text-gray-500 mb-1">Items</div>
+                  <div className="space-y-1.5">
+                    <div className="font-bold uppercase text-gray-500">Ordered Items</div>
                     {selectedOrder.items.map((i, idx) => (
-                      <div key={idx} className="flex justify-between">
+                      <div key={idx} className="flex justify-between gap-2">
                         <span>
-                          {i.name} ({i.selectedSize}/{i.selectedColor}) × {i.quantity}
+                          {i.name} ({i.selectedSize}/{i.selectedColor}) × {i.quantity} ·{' '}
+                          <em className="text-gray-500">{i.sellerName}</em>
                         </span>
-                        <span className="font-mono-num">
+                        <span className="font-mono-num font-bold">
                           {formatPrice(i.unitPrice * i.quantity)}
                         </span>
                       </div>
@@ -997,20 +1207,124 @@ export const Admin: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="grid md:grid-cols-2 gap-4">
+                {/* Customer Submitted Proof Verification Box */}
+                <div className="border border-blue-200 bg-blue-50/40 p-4 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold uppercase text-[#0D0F12] flex items-center gap-1.5">
+                      <CreditCard size={15} className="text-[#1D4ED8]" />
+                      <span>Payment Proof &amp; Manual Verification</span>
+                    </div>
+                    <span className="font-bold uppercase px-2 py-0.5 bg-white border border-gray-300">
+                      {selectedOrder.paymentStatus}
+                    </span>
+                  </div>
+                  <div className="grid sm:grid-cols-3 gap-2">
+                    <div>
+                      <span className="text-gray-500 block">Method</span>
+                      <strong>{selectedOrder.paymentMethod || 'payoneer_link'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-gray-500 block">Customer Transaction Ref</span>
+                      <strong className="font-mono-num">
+                        {selectedOrder.paymentReference || 'Not submitted yet'}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-gray-500 block">Proof Link / Note</span>
+                      {(() => {
+                        const safeProof = sanitizeSafeUrl(selectedOrder.paymentProofUrl, true);
+                        return safeProof ? (
+                          <a
+                            href={safeProof}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[#1D4ED8] font-bold underline inline-flex items-center gap-1"
+                          >
+                            <span>View Uploaded Receipt</span>
+                            <ExternalLink size={11} />
+                          </a>
+                        ) : (
+                          <span>{selectedOrder.paymentProofNote || 'None'}</span>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                  {selectedOrder.paymentVerifiedBy && (
+                    <div className="text-[11px] text-emerald-800 font-semibold">
+                      Verified by {selectedOrder.paymentVerifiedBy} at{' '}
+                      {selectedOrder.paymentVerifiedAt
+                        ? new Date(selectedOrder.paymentVerifiedAt).toLocaleString()
+                        : '—'}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await verifyOrderPaymentAdmin(
+                          selectedOrder.id,
+                          'confirm',
+                          adminNoteDraft
+                        );
+                        if (res.whatsappShareUrl) setLastWhatsappShareUrl(res.whatsappShareUrl);
+                        notify(`Payment CONFIRMED for ${selectedOrder.orderNumber}.`);
+                      }}
+                      className="min-h-[44px] bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 text-xs font-bold uppercase tracking-wider cursor-pointer"
+                    >
+                      Confirm Payment Received
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await verifyOrderPaymentAdmin(
+                          selectedOrder.id,
+                          'reject',
+                          adminNoteDraft || 'Transaction reference could not be matched.'
+                        );
+                        if (res.whatsappShareUrl) setLastWhatsappShareUrl(res.whatsappShareUrl);
+                        notify(`Payment proof REJECTED for ${selectedOrder.orderNumber}.`);
+                      }}
+                      className="min-h-[44px] border border-red-300 bg-white text-red-700 hover:bg-red-50 px-4 py-2 text-xs font-bold uppercase tracking-wider cursor-pointer"
+                    >
+                      Reject Proof / Request Retry
+                    </button>
+                  </div>
+                </div>
+
+                {/* Payment Link, Instructions & Adjustments */}
+                <div className="grid md:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-bold uppercase mb-1">
-                      Payoneer / Approved Payment Link
+                      Payment Method
+                    </label>
+                    <select
+                      value={paymentMethodDraft}
+                      onChange={(e) => setPaymentMethodDraft(e.target.value as PaymentMethodType)}
+                      className="w-full min-h-[44px] border border-gray-300 px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="payoneer_link">Payoneer Link</option>
+                      <option value="bank_transfer">Bank Transfer</option>
+                      <option value="card_gateway">Card Payment Link</option>
+                      <option value="manual_other">Other</option>
+                    </select>
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-bold uppercase mb-1">
+                      Payoneer / Approved Payment Link (https://)
                     </label>
                     <input
                       type="url"
                       value={paymentLinkDraft}
                       onChange={(e) => setPaymentLinkDraft(e.target.value)}
                       placeholder="https://payoneer.com/..."
-                      className="w-full border border-gray-300 px-3 py-2 text-sm"
+                      className="w-full min-h-[44px] border border-gray-300 px-3 py-2 text-sm"
                     />
                   </div>
-                  <div>
+                </div>
+
+                <div className="grid md:grid-cols-3 gap-3">
+                  <div className="md:col-span-2">
                     <label className="block text-xs font-bold uppercase mb-1">
                       Payment Instructions (Shown to Customer)
                     </label>
@@ -1019,35 +1333,282 @@ export const Admin: React.FC = () => {
                       value={paymentNotesDraft}
                       onChange={(e) => setPaymentNotesDraft(e.target.value)}
                       placeholder="Invoice verified. Complete payment via link."
-                      className="w-full border border-gray-300 px-3 py-2 text-sm"
+                      className="w-full min-h-[44px] border border-gray-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold uppercase mb-1">
+                      Discount USD
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={discountDraft}
+                      onChange={(e) => setDiscountDraft(e.target.value)}
+                      className="w-full min-h-[44px] border border-gray-300 px-3 py-2 text-sm font-mono-num"
                     />
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold uppercase mb-1">
-                    Internal Admin Notes
-                  </label>
-                  <input
-                    type="text"
-                    value={internalNotesDraft}
-                    onChange={(e) => setInternalNotesDraft(e.target.value)}
-                    placeholder="Courier AWB, supplier batch..."
-                    className="w-full border border-gray-300 px-3 py-2 text-sm"
-                  />
+                <div className="grid md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold uppercase mb-1">
+                      Payment Reference Override
+                    </label>
+                    <input
+                      type="text"
+                      value={paymentRefDraft}
+                      onChange={(e) => setPaymentRefDraft(e.target.value)}
+                      placeholder="Transaction reference"
+                      className="w-full min-h-[44px] border border-gray-300 px-3 py-2 text-sm font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold uppercase mb-1">
+                      Internal Admin Notes
+                    </label>
+                    <input
+                      type="text"
+                      value={internalNotesDraft}
+                      onChange={(e) => setInternalNotesDraft(e.target.value)}
+                      placeholder="Factory batch, verification memo..."
+                      className="w-full min-h-[44px] border border-gray-300 px-3 py-2 text-sm"
+                    />
+                  </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleSaveOrderDetails}
-                  className="bg-[#1D4ED8] text-white px-5 py-2.5 text-xs font-bold uppercase tracking-widest cursor-pointer"
-                >
-                  Save Payment Link &amp; Notes
-                </button>
+                {/* Quick Shipping Fields */}
+                <div className="grid md:grid-cols-4 gap-3 bg-[#F8F9FA] border border-gray-200 p-3.5">
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase mb-1">Carrier</label>
+                    <input
+                      type="text"
+                      value={carrierDraft}
+                      onChange={(e) => setCarrierDraft(e.target.value)}
+                      placeholder="DHL / FedEx / UPS"
+                      className="w-full min-h-[44px] border border-gray-300 bg-white px-2.5 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase mb-1">Tracking #</label>
+                    <input
+                      type="text"
+                      value={trackingNumDraft}
+                      onChange={(e) => setTrackingNumDraft(e.target.value)}
+                      placeholder="AWB123456"
+                      className="w-full min-h-[44px] border border-gray-300 bg-white px-2.5 py-2 text-xs font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase mb-1">Tracking URL</label>
+                    <input
+                      type="url"
+                      value={trackingUrlDraft}
+                      onChange={(e) => setTrackingUrlDraft(e.target.value)}
+                      placeholder="https://..."
+                      className="w-full min-h-[44px] border border-gray-300 bg-white px-2.5 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold uppercase mb-1">Shipping Cost Exp. USD</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={shippingExpenseDraft}
+                      onChange={(e) => setShippingExpenseDraft(e.target.value)}
+                      className="w-full min-h-[44px] border border-gray-300 bg-white px-2.5 py-2 text-xs font-mono-num"
+                    />
+                  </div>
+                </div>
+
+                {/* Action Note + Save & Refund Controls */}
+                <div className="grid md:grid-cols-12 gap-3 items-end">
+                  <div className="md:col-span-5">
+                    <label className="block text-[11px] font-bold uppercase mb-1">
+                      Audit Log Note (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={adminNoteDraft}
+                      onChange={(e) => setAdminNoteDraft(e.target.value)}
+                      placeholder="Reason for status/payment/refund action"
+                      className="w-full min-h-[44px] border border-gray-300 px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div className="md:col-span-7 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleSaveOrderDetails(false)}
+                      className="min-h-[44px] bg-[#0D0F12] text-white px-4 py-2 text-xs font-bold uppercase tracking-wider cursor-pointer"
+                    >
+                      Save Changes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSaveOrderDetails(true)}
+                      className="min-h-[44px] inline-flex items-center gap-1.5 bg-[#1D4ED8] text-white px-4 py-2 text-xs font-bold uppercase tracking-wider cursor-pointer"
+                    >
+                      <Send size={13} />
+                      <span>Save &amp; Email Invoice Link</span>
+                    </button>
+                    {lastWhatsappShareUrl && (
+                      <a
+                        href={lastWhatsappShareUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="min-h-[44px] inline-flex items-center gap-1.5 bg-emerald-700 text-white px-4 py-2 text-xs font-bold uppercase tracking-wider"
+                      >
+                        <MessageCircle size={13} />
+                        <span>Send via WhatsApp</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+
+                {/* Refund Recorder */}
+                <div className="border-t border-gray-200 pt-3 flex flex-wrap items-end gap-3 text-xs">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-red-700 mb-1">
+                      Record Refund Amount (USD)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max={selectedOrder.total}
+                      step="0.01"
+                      value={refundDraft}
+                      onChange={(e) => setRefundDraft(e.target.value)}
+                      className="min-h-[44px] border border-red-300 px-3 py-2 text-xs font-mono-num w-36"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const amt = Number(refundDraft) || selectedOrder.total;
+                      await issueOrderRefundAdmin(selectedOrder.id, amt, adminNoteDraft);
+                      notify(`Refund of ${formatPrice(amt)} recorded on ${selectedOrder.orderNumber}.`);
+                      setSelectedOrder(null);
+                    }}
+                    className="min-h-[44px] border border-red-600 text-red-700 hover:bg-red-50 px-4 py-2 text-xs font-bold uppercase tracking-wider cursor-pointer"
+                  >
+                    Mark Refunded &amp; Adjust Seller Split
+                  </button>
+                </div>
+
+                {/* Audit History */}
+                {selectedOrder.statusHistory && selectedOrder.statusHistory.length > 0 && (
+                  <details className="border-t border-gray-200 pt-3 text-xs">
+                    <summary className="cursor-pointer font-bold uppercase text-gray-600">
+                      Order Audit Status History ({selectedOrder.statusHistory.length})
+                    </summary>
+                    <div className="mt-2 space-y-1.5 text-[11px] text-gray-700">
+                      {[...selectedOrder.statusHistory].reverse().map((h, i) => (
+                        <div key={i} className="flex flex-wrap justify-between gap-2 bg-[#F8F9FA] p-2 border border-gray-100">
+                          <span>
+                            <strong>{h.orderStatus}</strong> ({h.paymentStatus}) — {h.note || 'Status changed'}{' '}
+                            <span className="text-gray-400">by {h.changedByEmail || h.changedByUid}</span>
+                          </span>
+                          <span className="font-mono-num text-gray-500">
+                            {new Date(h.changedAt).toLocaleString()}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                )}
               </div>
             )}
 
-            <div className="bg-white border border-gray-200 overflow-x-auto">
+            {/* Mobile Android Stacked Order Cards */}
+            <div className="md:hidden space-y-3">
+              {filteredOrders.map((o) => (
+                <div key={o.id} className="bg-white border border-gray-200 p-4 space-y-3 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-mono-num text-sm font-bold text-[#0D0F12]">
+                        {o.orderNumber}
+                      </div>
+                      <div className="text-[11px] text-gray-500">
+                        {new Date(o.createdAt).toLocaleDateString()} · {o.city}, {o.country}
+                      </div>
+                    </div>
+                    <div className="font-mono-num text-sm font-bold">{formatPrice(o.total)}</div>
+                  </div>
+                  <div>
+                    <div className="font-bold">{o.customerName}</div>
+                    <div className="text-gray-500 truncate">{o.customerEmail}</div>
+                    {o.paymentReference && (
+                      <div className="text-[11px] text-[#1D4ED8] font-mono-num mt-0.5">
+                        Ref: {o.paymentReference}
+                      </div>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={o.orderStatus}
+                      onChange={(e) =>
+                        updateOrderAdmin(o.id, {
+                          orderStatus: e.target.value as OrderStatus,
+                        })
+                      }
+                      className="min-h-[44px] border border-gray-300 px-2 py-1.5 bg-white font-semibold"
+                    >
+                      {ADMIN_ORDER_STATUS_OPTIONS.map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={o.paymentStatus}
+                      onChange={(e) =>
+                        updateOrderAdmin(o.id, {
+                          paymentStatus: e.target.value as PaymentStatus,
+                        })
+                      }
+                      className="min-h-[44px] border border-gray-300 px-2 py-1.5 bg-white font-semibold"
+                    >
+                      {[
+                        'Awaiting Review',
+                        'Awaiting Payment',
+                        'Payment Submitted',
+                        'Payment Under Review',
+                        'Payment Confirmed',
+                        'Paid',
+                        'Payment Rejected',
+                        'Payment Failed',
+                        'Refunded',
+                      ].map((ps) => (
+                        <option key={ps} value={ps}>
+                          {ps}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openOrderEditor(o)}
+                      className="flex-1 min-h-[44px] bg-[#0D0F12] text-white px-3 py-2 text-xs font-bold uppercase cursor-pointer"
+                    >
+                      Review / Verify / Track
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteOrderAdmin(o.id)}
+                      className="min-h-[44px] border border-red-300 text-red-600 px-3 py-2 text-xs font-bold uppercase cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Orders Table */}
+            <div className="hidden md:block bg-white border border-gray-200 overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-[#F8F9FA] border-b border-gray-200">
                   <tr>
@@ -1067,6 +1628,11 @@ export const Admin: React.FC = () => {
                         <div className="text-[11px] text-gray-400">
                           {new Date(o.createdAt).toLocaleDateString()}
                         </div>
+                        {o.trackingNumber && (
+                          <div className="text-[10px] text-emerald-700 font-mono-num">
+                            {o.shippingCarrier || 'AWB'}: {o.trackingNumber}
+                          </div>
+                        )}
                       </td>
                       <td className="p-3.5">
                         <div className="font-bold">{o.customerName}</div>
@@ -1074,6 +1640,11 @@ export const Admin: React.FC = () => {
                         <div className="text-[11px] text-gray-400">
                           {o.city}, {o.country}
                         </div>
+                        {o.paymentReference && (
+                          <div className="text-[10px] text-[#1D4ED8] font-mono-num">
+                            Ref: {o.paymentReference}
+                          </div>
+                        )}
                       </td>
                       <td className="p-3.5 font-mono-num font-bold">
                         {formatPrice(o.total)}
@@ -1088,17 +1659,7 @@ export const Admin: React.FC = () => {
                           }
                           className="border border-gray-300 px-2 py-1.5 bg-white font-semibold"
                         >
-                          {[
-                            'Order Received',
-                            'Under Review',
-                            'Confirmed',
-                            'Awaiting Payment',
-                            'Paid',
-                            'Processing',
-                            'Shipped',
-                            'Delivered',
-                            'Cancelled',
-                          ].map((st) => (
+                          {ADMIN_ORDER_STATUS_OPTIONS.map((st) => (
                             <option key={st} value={st}>
                               {st}
                             </option>
@@ -1119,7 +1680,10 @@ export const Admin: React.FC = () => {
                             'Awaiting Review',
                             'Awaiting Payment',
                             'Payment Submitted',
+                            'Payment Under Review',
+                            'Payment Confirmed',
                             'Paid',
+                            'Payment Rejected',
                             'Payment Failed',
                             'Refunded',
                           ].map((ps) => (
@@ -1135,7 +1699,7 @@ export const Admin: React.FC = () => {
                           onClick={() => openOrderEditor(o)}
                           className="bg-[#0D0F12] text-white px-3 py-1.5 text-[11px] font-bold uppercase cursor-pointer"
                         >
-                          Review / Pay Link
+                          Review / Verify
                         </button>
                         <button
                           type="button"
@@ -1152,6 +1716,180 @@ export const Admin: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* SHIPPING & DISPATCH */}
+        {tab === 'shipping' && (
+          <div className="space-y-6">
+            <div className="bg-white border border-gray-200 p-5 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="font-display text-2xl font-extrabold uppercase">
+                  International Shipping &amp; Carrier Dispatch
+                </h2>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Assign couriers, AWB tracking numbers, tracking links, and shipping expense costs directly from desktop or Android.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 text-xs font-bold uppercase">
+                {[
+                  ['awaiting_dispatch', 'Awaiting Dispatch'],
+                  ['ready', 'Ready for Shipment'],
+                  ['shipped', 'Shipped'],
+                  ['delivered', 'Delivered'],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() =>
+                      setShippingQueueFilter(key as typeof shippingQueueFilter)
+                    }
+                    className={`min-h-[40px] px-3 py-1.5 border cursor-pointer ${
+                      shippingQueueFilter === key
+                        ? 'bg-[#0D0F12] text-white border-[#0D0F12]'
+                        : 'bg-white text-gray-700 border-gray-300'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {shippingQueueOrders.length === 0 ? (
+              <div className="bg-white border border-gray-200 p-8 text-center text-sm text-gray-500">
+                No orders currently in this dispatch queue.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {shippingQueueOrders.map((o) => {
+                  const edit = dispatchEdits[o.id] || {
+                    carrier: o.shippingCarrier || '',
+                    trackingNumber: o.trackingNumber || '',
+                    trackingUrl: o.trackingUrl || '',
+                    shippingExpense: String(o.shippingExpense || 0),
+                    shippingNotes: o.shippingNotes || '',
+                  };
+                  const setEditField = (patch: Partial<typeof edit>) =>
+                    setDispatchEdits((prev) => ({
+                      ...prev,
+                      [o.id]: { ...edit, ...patch },
+                    }));
+                  return (
+                    <div
+                      key={o.id}
+                      className="bg-white border border-gray-200 p-4 sm:p-5 space-y-3 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
+                        <div>
+                          <span className="font-mono-num text-sm font-bold text-[#0D0F12]">
+                            {o.orderNumber}
+                          </span>
+                          <span className="text-gray-500 ml-2">
+                            {o.customerName} · {o.address}, {o.city}, {o.country}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="px-2 py-0.5 bg-[#F8F9FA] border border-gray-300 font-bold uppercase">
+                            {o.orderStatus}
+                          </span>
+                          <span className="px-2 py-0.5 bg-blue-50 border border-blue-200 font-bold uppercase text-[#1D4ED8]">
+                            {o.paymentStatus}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <input
+                          type="text"
+                          value={edit.carrier}
+                          onChange={(e) => setEditField({ carrier: e.target.value })}
+                          placeholder="Shipping Carrier (DHL, FedEx, Skynet)"
+                          className="min-h-[44px] border border-gray-300 px-3 py-2"
+                        />
+                        <input
+                          type="text"
+                          value={edit.trackingNumber}
+                          onChange={(e) => setEditField({ trackingNumber: e.target.value })}
+                          placeholder="Tracking / AWB Number"
+                          className="min-h-[44px] border border-gray-300 px-3 py-2 font-mono-num"
+                        />
+                        <input
+                          type="url"
+                          value={edit.trackingUrl}
+                          onChange={(e) => setEditField({ trackingUrl: e.target.value })}
+                          placeholder="Carrier Tracking URL (https://...)"
+                          className="min-h-[44px] border border-gray-300 px-3 py-2"
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          value={edit.shippingExpense}
+                          onChange={(e) => setEditField({ shippingExpense: e.target.value })}
+                          placeholder="Actual Courier Expense USD"
+                          className="min-h-[44px] border border-gray-300 px-3 py-2 font-mono-num"
+                        />
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <input
+                          type="text"
+                          value={edit.shippingNotes}
+                          onChange={(e) => setEditField({ shippingNotes: e.target.value })}
+                          placeholder="Dispatch / Customs notes..."
+                          className="flex-1 min-w-[220px] min-h-[44px] border border-gray-300 px-3 py-2"
+                        />
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await updateOrderShippingAdmin(o.id, {
+                                shippingCarrier: edit.carrier,
+                                trackingNumber: edit.trackingNumber,
+                                trackingUrl: edit.trackingUrl,
+                                shippingExpense: Number(edit.shippingExpense) || 0,
+                                shippingNotes: edit.shippingNotes,
+                                orderStatus: 'Shipped',
+                                notifyCustomer: true,
+                              });
+                              notify(`Marked ${o.orderNumber} Shipped & triggered notification.`);
+                            }}
+                            className="min-h-[44px] bg-[#1D4ED8] text-white px-4 py-2 text-xs font-bold uppercase cursor-pointer"
+                          >
+                            Save &amp; Mark Shipped
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await updateOrderShippingAdmin(o.id, {
+                                shippingCarrier: edit.carrier,
+                                trackingNumber: edit.trackingNumber,
+                                trackingUrl: edit.trackingUrl,
+                                shippingExpense: Number(edit.shippingExpense) || 0,
+                                shippingNotes: edit.shippingNotes,
+                                orderStatus: 'Delivered',
+                                notifyCustomer: true,
+                              });
+                              notify(`Marked ${o.orderNumber} Delivered.`);
+                            }}
+                            className="min-h-[44px] bg-emerald-700 text-white px-4 py-2 text-xs font-bold uppercase cursor-pointer"
+                          >
+                            Mark Delivered
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* MANUFACTURING & WHOLESALE HUB */}
+        {tab === 'manufacturing' && <AdminManufacturingHub onNotify={notify} />}
+
+        {/* FINANCIAL DASHBOARD */}
+        {tab === 'finance' && <AdminFinancialDashboard onNotify={notify} />}
 
         {/* SELLERS */}
         {tab === 'sellers' && <AdminSellerControlCenter onNotify={notify} />}
@@ -1302,6 +2040,90 @@ export const Admin: React.FC = () => {
                   }
                   className="w-full border border-gray-300 px-3 py-2 text-sm"
                 />
+              </div>
+            </div>
+
+            {/* Country-Specific Shipping Rates */}
+            <div className="border border-gray-200 bg-[#F8F9FA] p-4 space-y-3">
+              <div className="text-xs font-bold uppercase tracking-wider text-[#0D0F12]">
+                Shipping Fee by Destination Country (USD — Free at ${settingsDraft.freeShippingThreshold}+)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                {Object.entries(settingsDraft.countryShippingRates || {}).map(
+                  ([countryKey, feeVal]) => (
+                    <div
+                      key={countryKey}
+                      className="flex items-center gap-2 bg-white border border-gray-200 p-2"
+                    >
+                      <span className="font-bold flex-1 truncate">{countryKey}</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.5"
+                        value={feeVal}
+                        onChange={(e) =>
+                          setSettingsDraft({
+                            ...settingsDraft,
+                            countryShippingRates: {
+                              ...(settingsDraft.countryShippingRates || {}),
+                              [countryKey]: Number(e.target.value),
+                            },
+                          })
+                        }
+                        className="w-20 border border-gray-300 px-2 py-1 font-mono-num text-right"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = { ...(settingsDraft.countryShippingRates || {}) };
+                          delete next[countryKey];
+                          setSettingsDraft({ ...settingsDraft, countryShippingRates: next });
+                        }}
+                        className="text-red-600 px-2 py-1 font-bold uppercase cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  )
+                )}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={newCountryName}
+                  onChange={(e) => setNewCountryName(e.target.value)}
+                  placeholder="Country name (e.g. Australia)"
+                  className="min-h-[40px] border border-gray-300 bg-white px-3 py-1.5 text-xs"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  value={newCountryRate}
+                  onChange={(e) => setNewCountryRate(e.target.value)}
+                  placeholder="Fee USD"
+                  className="min-h-[40px] w-28 border border-gray-300 bg-white px-3 py-1.5 text-xs font-mono-num"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cleanName = newCountryName.trim();
+                    const feeNum = Number(newCountryRate);
+                    if (!cleanName || !Number.isFinite(feeNum) || feeNum < 0) return;
+                    setSettingsDraft({
+                      ...settingsDraft,
+                      countryShippingRates: {
+                        ...(settingsDraft.countryShippingRates || {}),
+                        [cleanName]: feeNum,
+                      },
+                    });
+                    setNewCountryName('');
+                    setNewCountryRate('');
+                  }}
+                  className="min-h-[40px] bg-[#0D0F12] text-white px-4 py-1.5 text-xs font-bold uppercase cursor-pointer"
+                >
+                  Add Country Rate
+                </button>
               </div>
             </div>
 

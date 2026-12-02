@@ -110,8 +110,10 @@ service cloud.firestore {
           'country', 'city', 'description', 'productCategories', 'websiteUrl',
           'businessExperience', 'logoUrl', 'minOrderQtyDefault',
           'customManufacturingOffered', 'customizationCapabilities',
-          'status', 'tier', 'isGoldSeller', 'rank',
+          'status', 'tier', 'verificationLevel', 'verificationHistory', 'verifiedAt', 'verifiedByAdmin', 'suspensionReason',
+          'isGoldSeller', 'rank',
           'customCommissionRate', 'totalSales', 'totalRevenue', 'allowCustomerEmailView',
+          'manufacturerVerified', 'manufacturingSpecialties', 'verifiedProductionCapacity', 'manufacturingCertifications',
           'lastActiveAt', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -120,6 +122,7 @@ service cloud.firestore {
         data.showName is string && data.showName.size() >= 2 && data.showName.size() <= 80 && data.showName.matches('^[a-z0-9\\-]+$') &&
         data.status in ['pending', 'active', 'suspended', 'rejected'] &&
         data.tier in ['standard', 'seller', 'gold'] &&
+        (!('verificationLevel' in data) || data.verificationLevel in ['New Seller', 'Information Submitted', 'Under Review', 'Verified Seller', 'Suspended Seller']) &&
         data.isGoldSeller is bool &&
         data.createdAt is string && data.createdAt.size() <= 64 &&
         isOptionalString(data, 'fullName', 120) &&
@@ -131,6 +134,10 @@ service cloud.firestore {
         isOptionalString(data, 'businessExperience', 200) &&
         isOptionalString(data, 'logoUrl', 1000) &&
         isOptionalString(data, 'customizationCapabilities', 1000) &&
+        isOptionalString(data, 'verifiedAt', 64) &&
+        isOptionalString(data, 'verifiedByAdmin', 160) &&
+        isOptionalString(data, 'suspensionReason', 500) &&
+        isOptionalString(data, 'verifiedProductionCapacity', 160) &&
         isOptionalString(data, 'lastActiveAt', 64) &&
         isOptionalString(data, 'updatedAt', 64) &&
         isOptionalNumber(data, 'minOrderQtyDefault') &&
@@ -140,7 +147,11 @@ service cloud.firestore {
         isOptionalNumber(data, 'totalRevenue') &&
         isOptionalBool(data, 'customManufacturingOffered') &&
         isOptionalBool(data, 'allowCustomerEmailView') &&
-        (!('productCategories' in data) || isValidStringList(data.productCategories, 20));
+        isOptionalBool(data, 'manufacturerVerified') &&
+        (!('verificationHistory' in data) || (data.verificationHistory is list && data.verificationHistory.size() <= 50)) &&
+        (!('productCategories' in data) || isValidStringList(data.productCategories, 20)) &&
+        (!('manufacturingSpecialties' in data) || isValidStringList(data.manufacturingSpecialties, 25)) &&
+        (!('manufacturingCertifications' in data) || isValidStringList(data.manufacturingCertifications, 20));
     }
 
     function isValidSellerPrivate(data) {
@@ -164,9 +175,13 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'orderNumber', 'customerName', 'customerEmail', 'items', 'total', 'orderStatus', 'paymentStatus', 'createdAt']) &&
         data.keys().hasOnly([
           'id', 'orderNumber', 'customerUid', 'customerName', 'customerEmail', 'customerPhone',
-          'country', 'city', 'address', 'postalCode', 'items', 'subtotal', 'shippingCost',
-          'total', 'currencyCode', 'orderStatus', 'paymentStatus', 'paymentInstructions',
-          'paymentLink', 'internalNotes', 'emailNotificationStatus', 'whatsappNotificationStatus',
+          'country', 'city', 'address', 'postalCode', 'items', 'subtotal', 'discount', 'shippingCost',
+          'shippingExpense', 'refundAmount', 'total', 'currencyCode', 'orderStatus', 'paymentStatus',
+          'paymentMethod', 'paymentInstructions', 'paymentLink', 'paymentReference', 'paymentProofUrl',
+          'paymentProofNote', 'paymentSubmittedAt', 'paymentVerifiedAt', 'paymentVerifiedBy',
+          'shippingCarrier', 'trackingNumber', 'trackingUrl', 'dispatchedAt', 'shippingNotes',
+          'statusHistory', 'fraudFlags', 'fraudScore', 'flaggedForReview',
+          'internalNotes', 'emailNotificationStatus', 'whatsappNotificationStatus',
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -175,8 +190,17 @@ service cloud.firestore {
         data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 160 &&
         data.items is list && data.items.size() >= 1 && data.items.size() <= 50 &&
         data.total is number && data.total >= 0 && data.total <= 1000000 &&
-        data.orderStatus in ['Order Received', 'Under Review', 'Confirmed', 'Awaiting Payment', 'Paid', 'Processing', 'Shipped', 'Delivered', 'Cancelled'] &&
-        data.paymentStatus in ['Awaiting Review', 'Awaiting Payment', 'Payment Submitted', 'Paid', 'Payment Failed', 'Refunded'] &&
+        data.orderStatus in [
+          'New Order', 'Order Received', 'Under Review', 'Confirmed',
+          'Awaiting Payment', 'Payment Under Review', 'Payment Confirmed', 'Paid',
+          'Processing', 'Ready for Shipment', 'Shipped', 'Delivered',
+          'Cancelled', 'Refunded'
+        ] &&
+        data.paymentStatus in [
+          'Awaiting Review', 'Awaiting Payment', 'Payment Submitted',
+          'Payment Under Review', 'Payment Confirmed', 'Paid',
+          'Payment Rejected', 'Payment Failed', 'Refunded'
+        ] &&
         data.createdAt is string && data.createdAt.size() <= 64 &&
         isOptionalString(data, 'customerUid', 128) &&
         isOptionalString(data, 'customerPhone', 40) &&
@@ -185,19 +209,43 @@ service cloud.firestore {
         isOptionalString(data, 'address', 300) &&
         isOptionalString(data, 'postalCode', 32) &&
         isOptionalString(data, 'currencyCode', 10) &&
+        (!('paymentMethod' in data) || data.paymentMethod in ['payoneer_link', 'bank_transfer', 'card_gateway', 'manual_other']) &&
         isOptionalString(data, 'paymentInstructions', 1000) &&
         isOptionalString(data, 'paymentLink', 500) &&
+        isOptionalString(data, 'paymentReference', 160) &&
+        isOptionalString(data, 'paymentProofUrl', 1000) &&
+        isOptionalString(data, 'paymentProofNote', 600) &&
+        isOptionalString(data, 'paymentSubmittedAt', 64) &&
+        isOptionalString(data, 'paymentVerifiedAt', 64) &&
+        isOptionalString(data, 'paymentVerifiedBy', 160) &&
+        isOptionalString(data, 'shippingCarrier', 100) &&
+        isOptionalString(data, 'trackingNumber', 120) &&
+        isOptionalString(data, 'trackingUrl', 500) &&
+        isOptionalString(data, 'dispatchedAt', 64) &&
+        isOptionalString(data, 'shippingNotes', 1000) &&
         isOptionalString(data, 'internalNotes', 1000) &&
         isOptionalString(data, 'emailNotificationStatus', 200) &&
         isOptionalString(data, 'whatsappNotificationStatus', 200) &&
         isOptionalString(data, 'updatedAt', 64) &&
         isOptionalNumber(data, 'subtotal') &&
-        isOptionalNumber(data, 'shippingCost');
+        isOptionalNumber(data, 'discount') &&
+        isOptionalNumber(data, 'shippingCost') &&
+        isOptionalNumber(data, 'shippingExpense') &&
+        isOptionalNumber(data, 'refundAmount') &&
+        isOptionalNumber(data, 'fraudScore') &&
+        isOptionalBool(data, 'flaggedForReview') &&
+        (!('fraudFlags' in data) || isValidStringList(data.fraudFlags, 20)) &&
+        (!('statusHistory' in data) || (data.statusHistory is list && data.statusHistory.size() <= 50));
     }
 
     function isValidOrderTracking(data) {
       return data.keys().hasAll(['orderNumber', 'emailHash', 'orderStatus', 'paymentStatus', 'total', 'updatedAt']) &&
-        data.keys().hasOnly(['orderNumber', 'emailHash', 'orderStatus', 'paymentStatus', 'itemCount', 'total', 'currencyCode', 'destinationSummary', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'orderNumber', 'emailHash', 'orderStatus', 'paymentStatus', 'itemCount',
+          'total', 'currencyCode', 'destinationSummary',
+          'shippingCarrier', 'trackingNumber', 'trackingUrl', 'dispatchedAt',
+          'updatedAt'
+        ]) &&
         data.orderNumber is string && data.orderNumber.size() <= 40 &&
         data.emailHash is string && data.emailHash.size() <= 128 &&
         data.orderStatus is string && data.orderStatus.size() <= 40 &&
@@ -206,7 +254,11 @@ service cloud.firestore {
         data.updatedAt is string && data.updatedAt.size() <= 64 &&
         isOptionalNumber(data, 'itemCount') &&
         isOptionalString(data, 'currencyCode', 10) &&
-        isOptionalString(data, 'destinationSummary', 160);
+        isOptionalString(data, 'destinationSummary', 160) &&
+        isOptionalString(data, 'shippingCarrier', 100) &&
+        isOptionalString(data, 'trackingNumber', 120) &&
+        isOptionalString(data, 'trackingUrl', 500) &&
+        isOptionalString(data, 'dispatchedAt', 64);
     }
 
     function isValidSellerOrder(data) {
@@ -216,7 +268,8 @@ service cloud.firestore {
           'authorizedCustomerEmail', 'shippingCountry', 'shippingCity', 'items',
           'grossAmount', 'commissionRate', 'commissionAmount', 'refundAdjustment',
           'sellerEarnings', 'adminEarnings', 'orderStatus', 'paymentStatus',
-          'sellerPreparationConfirmed', 'createdAt', 'updatedAt'
+          'sellerPreparationConfirmed', 'shippingCarrier', 'trackingNumber', 'dispatchedAt',
+          'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
         data.orderId is string && data.orderId.size() <= 128 &&
@@ -234,6 +287,9 @@ service cloud.firestore {
         isOptionalString(data, 'shippingCity', 80) &&
         isOptionalString(data, 'orderStatus', 40) &&
         isOptionalString(data, 'paymentStatus', 40) &&
+        isOptionalString(data, 'shippingCarrier', 100) &&
+        isOptionalString(data, 'trackingNumber', 120) &&
+        isOptionalString(data, 'dispatchedAt', 64) &&
         isOptionalString(data, 'updatedAt', 64) &&
         isOptionalNumber(data, 'commissionAmount') &&
         isOptionalNumber(data, 'refundAdjustment') &&
@@ -275,7 +331,12 @@ service cloud.firestore {
 
     function isValidReview(data) {
       return data.keys().hasAll(['id', 'productId', 'authorUid', 'authorName', 'rating', 'comment', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'productId', 'authorUid', 'authorName', 'rating', 'comment', 'verifiedPurchase', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'productId', 'authorUid', 'authorName', 'rating', 'comment',
+          'orderId', 'reviewKey', 'photos', 'verifiedPurchase',
+          'moderationStatus', 'moderationNote', 'moderatedAt', 'moderatedBy', 'reportCount',
+          'createdAt'
+        ]) &&
         isValidId(data.id) &&
         isValidId(data.productId) &&
         data.authorUid is string && data.authorUid.size() <= 128 &&
@@ -283,7 +344,66 @@ service cloud.firestore {
         data.rating is number && data.rating >= 1 && data.rating <= 5 &&
         data.comment is string && data.comment.size() >= 3 && data.comment.size() <= 1000 &&
         data.createdAt is string && data.createdAt.size() <= 64 &&
-        isOptionalBool(data, 'verifiedPurchase');
+        isOptionalBool(data, 'verifiedPurchase') &&
+        isOptionalString(data, 'orderId', 128) &&
+        isOptionalString(data, 'reviewKey', 160) &&
+        (!('photos' in data) || isValidStringList(data.photos, 4)) &&
+        (!('moderationStatus' in data) || data.moderationStatus in ['approved', 'hidden', 'flagged']) &&
+        isOptionalString(data, 'moderationNote', 500) &&
+        isOptionalString(data, 'moderatedAt', 64) &&
+        isOptionalString(data, 'moderatedBy', 160) &&
+        isOptionalNumber(data, 'reportCount');
+    }
+
+    function isValidReviewReport(data) {
+      return data.keys().hasAll(['id', 'reviewId', 'productId', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'reviewId', 'productId', 'reviewAuthorName', 'reviewCommentExcerpt',
+          'reporterUid', 'reporterEmail', 'reason', 'details',
+          'status', 'adminNote', 'resolvedBy', 'resolvedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.reviewId) &&
+        isValidId(data.productId) &&
+        data.reason in ['spam', 'fake_review', 'offensive', 'misleading', 'other'] &&
+        data.status in ['open', 'reviewed', 'dismissed'] &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        isOptionalString(data, 'reviewAuthorName', 80) &&
+        isOptionalString(data, 'reviewCommentExcerpt', 300) &&
+        isOptionalString(data, 'reporterUid', 128) &&
+        isOptionalString(data, 'reporterEmail', 160) &&
+        isOptionalString(data, 'details', 800) &&
+        isOptionalString(data, 'adminNote', 500) &&
+        isOptionalString(data, 'resolvedBy', 160) &&
+        isOptionalString(data, 'resolvedAt', 64);
+    }
+
+    function isValidSecurityEvent(data) {
+      return data.keys().hasAll(['id', 'eventType', 'severity', 'summary', 'status', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'eventType', 'severity', 'summary', 'actorUid', 'actorEmail',
+          'targetType', 'targetId', 'metadataSummary', 'status',
+          'resolvedBy', 'resolvedAt', 'resolutionNote', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.eventType in [
+          'failed_login', 'unauthorized_access', 'duplicate_order', 'suspicious_order',
+          'invalid_payment_reference', 'duplicate_payment_reference', 'blocked_file_upload',
+          'unauthorized_seller_edit', 'review_reported', 'seller_status_changed'
+        ] &&
+        data.severity in ['low', 'medium', 'high'] &&
+        data.summary is string && data.summary.size() >= 3 && data.summary.size() <= 400 &&
+        data.status in ['open', 'investigating', 'resolved', 'dismissed'] &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        isOptionalString(data, 'actorUid', 128) &&
+        isOptionalString(data, 'actorEmail', 160) &&
+        isOptionalString(data, 'targetType', 64) &&
+        isOptionalString(data, 'targetId', 128) &&
+        isOptionalString(data, 'metadataSummary', 600) &&
+        isOptionalString(data, 'resolvedBy', 160) &&
+        isOptionalString(data, 'resolvedAt', 64) &&
+        isOptionalString(data, 'resolutionNote', 600);
     }
 
     function isValidInquiry(data) {
@@ -330,13 +450,168 @@ service cloud.firestore {
         ]) &&
         isValidId(data.id) &&
         data.action is string && data.action.size() >= 2 && data.action.size() <= 120 &&
-        data.targetType in ['seller', 'product', 'payout', 'order', 'settings'] &&
+        data.targetType in ['seller', 'product', 'payout', 'order', 'settings', 'manufacturing', 'quality_inspection', 'review', 'security', 'trust'] &&
         data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
         data.actorUid is string && data.actorUid == request.auth.uid &&
         data.actorEmail is string && data.actorEmail.size() <= 160 &&
         data.createdAt is string && data.createdAt.size() <= 64 &&
         isOptionalString(data, 'targetLabel', 160) &&
         isOptionalString(data, 'details', 1000);
+    }
+
+    function isValidManufacturingRequest(data) {
+      return data.keys().hasAll([
+          'id', 'requestNumber', 'requestKind', 'customerName', 'customerEmail',
+          'productCategory', 'productName', 'requiredQuantity', 'deliveryCountry',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'requestNumber', 'requestKind', 'wholesaleOrderType', 'customerUid',
+          'customerName', 'businessName', 'customerEmail', 'emailHash', 'customerPhone',
+          'productCategory', 'productName', 'requiredQuantity', 'quantityLabel',
+          'sizeBreakdown', 'customMeasurements', 'colorPreferences', 'fabricType',
+          'fabricWeightGsm', 'logoPrintingDetails', 'embroideryDetails', 'packagingDetails',
+          'targetPricePerPieceUsd', 'deliveryCountry', 'requiredDeliveryDate',
+          'additionalInstructions', 'attachments', 'assignedSellerId',
+          'assignedSellerOwnerUid', 'assignedSellerName', 'status', 'quotation',
+          'quotationHistory', 'linkedOrderId', 'linkedOrderNumber', 'sampleOrder',
+          'production', 'qualityInspectionSummary', 'activityHistory',
+          'emailNotificationStatus', 'whatsappNotificationStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.requestNumber is string && data.requestNumber.size() >= 3 && data.requestNumber.size() <= 40 &&
+        data.requestKind in ['custom_quote', 'wholesale_order', 'sample_request'] &&
+        (!('wholesaleOrderType' in data) || data.wholesaleOrderType in ['small_wholesale', 'medium_wholesale', 'large_bulk', 'retailer', 'brand_owner', 'sports_team', 'repeat_order']) &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+        data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 160 &&
+        data.productCategory is string && data.productCategory.size() >= 1 && data.productCategory.size() <= 100 &&
+        data.productName is string && data.productName.size() >= 2 && data.productName.size() <= 160 &&
+        data.requiredQuantity is number && data.requiredQuantity >= 1 && data.requiredQuantity <= 10000000 &&
+        data.deliveryCountry is string && data.deliveryCountry.size() >= 2 && data.deliveryCountry.size() <= 80 &&
+        data.status in [
+          'Request Received', 'Under Review', 'Quotation Sent', 'Customer Approved',
+          'Quotation Rejected', 'Order Created', 'Payment Review', 'In Production',
+          'Quality Inspection', 'Ready for Dispatch', 'Shipped', 'Completed', 'Cancelled'
+        ] &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        isOptionalString(data, 'customerUid', 128) &&
+        isOptionalString(data, 'businessName', 160) &&
+        isOptionalString(data, 'emailHash', 128) &&
+        isOptionalString(data, 'customerPhone', 40) &&
+        isOptionalString(data, 'quantityLabel', 80) &&
+        isOptionalString(data, 'sizeBreakdown', 600) &&
+        isOptionalString(data, 'colorPreferences', 300) &&
+        isOptionalString(data, 'fabricType', 200) &&
+        isOptionalString(data, 'fabricWeightGsm', 64) &&
+        isOptionalString(data, 'logoPrintingDetails', 500) &&
+        isOptionalString(data, 'embroideryDetails', 500) &&
+        isOptionalString(data, 'packagingDetails', 500) &&
+        isOptionalNumber(data, 'targetPricePerPieceUsd') &&
+        isOptionalString(data, 'requiredDeliveryDate', 64) &&
+        isOptionalString(data, 'additionalInstructions', 2500) &&
+        isOptionalString(data, 'assignedSellerId', 128) &&
+        isOptionalString(data, 'assignedSellerOwnerUid', 128) &&
+        isOptionalString(data, 'assignedSellerName', 120) &&
+        isOptionalString(data, 'linkedOrderId', 128) &&
+        isOptionalString(data, 'linkedOrderNumber', 40) &&
+        isOptionalString(data, 'emailNotificationStatus', 200) &&
+        isOptionalString(data, 'whatsappNotificationStatus', 200) &&
+        (!('customMeasurements' in data) || data.customMeasurements is map) &&
+        (!('attachments' in data) || (data.attachments is list && data.attachments.size() <= 6)) &&
+        (!('quotation' in data) || data.quotation is map) &&
+        (!('quotationHistory' in data) || (data.quotationHistory is list && data.quotationHistory.size() <= 20)) &&
+        (!('sampleOrder' in data) || data.sampleOrder is map) &&
+        (!('production' in data) || data.production is map) &&
+        (!('qualityInspectionSummary' in data) || data.qualityInspectionSummary is map) &&
+        (!('activityHistory' in data) || (data.activityHistory is list && data.activityHistory.size() <= 100));
+    }
+
+    function isValidManufacturingInternalNote(data, requestId) {
+      return data.keys().hasAll(['requestId', 'internalFactoryNotes', 'updatedByEmail', 'updatedAt']) &&
+        data.keys().hasOnly(['requestId', 'assignedSellerOwnerUid', 'internalFactoryNotes', 'costNotes', 'updatedByEmail', 'updatedAt']) &&
+        data.requestId == requestId &&
+        data.internalFactoryNotes is string && data.internalFactoryNotes.size() <= 3000 &&
+        data.updatedByEmail is string && data.updatedByEmail.size() <= 160 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        isOptionalString(data, 'assignedSellerOwnerUid', 128) &&
+        isOptionalString(data, 'costNotes', 1000);
+    }
+
+    function isValidManufacturingTracking(data) {
+      return data.keys().hasAll(['requestNumber', 'emailHash', 'requestKind', 'productName', 'status', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'requestNumber', 'emailHash', 'requestKind', 'productName', 'productCategory',
+          'requiredQuantity', 'status', 'assignedSellerName', 'sampleStage', 'productionStage',
+          'estimatedCompletionDate', 'qcPassed', 'qcInspectedAt', 'linkedOrderNumber', 'updatedAt'
+        ]) &&
+        data.requestNumber is string && data.requestNumber.size() <= 40 &&
+        data.emailHash is string && data.emailHash.size() <= 128 &&
+        data.requestKind in ['custom_quote', 'wholesale_order', 'sample_request'] &&
+        data.productName is string && data.productName.size() <= 160 &&
+        isOptionalString(data, 'productCategory', 100) &&
+        isOptionalNumber(data, 'requiredQuantity') &&
+        data.status is string && data.status.size() <= 64 &&
+        isOptionalString(data, 'assignedSellerName', 120) &&
+        isOptionalString(data, 'sampleStage', 64) &&
+        isOptionalString(data, 'productionStage', 64) &&
+        isOptionalString(data, 'estimatedCompletionDate', 64) &&
+        isOptionalBool(data, 'qcPassed') &&
+        isOptionalString(data, 'qcInspectedAt', 64) &&
+        isOptionalString(data, 'linkedOrderNumber', 40) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidQualityInspection(data) {
+      return data.keys().hasAll([
+          'id', 'checklist', 'passedOverall', 'inspectorUid',
+          'inspectorName', 'inspectedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'requestId', 'requestNumber', 'orderId', 'productId',
+          'sellerId', 'assignedSellerOwnerUid', 'checklist', 'defectsFound',
+          'correctiveAction', 'inspectionPhotos', 'passedOverall',
+          'inspectorUid', 'inspectorName', 'inspectedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.checklist is list && data.checklist.size() == 10 &&
+        data.passedOverall is bool &&
+        data.inspectorUid is string && data.inspectorUid.size() <= 128 &&
+        data.inspectorName is string && data.inspectorName.size() >= 1 && data.inspectorName.size() <= 120 &&
+        data.inspectedAt is string && data.inspectedAt.size() <= 64 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        isOptionalString(data, 'requestId', 128) &&
+        isOptionalString(data, 'requestNumber', 40) &&
+        isOptionalString(data, 'orderId', 128) &&
+        isOptionalString(data, 'productId', 128) &&
+        isOptionalString(data, 'sellerId', 128) &&
+        isOptionalString(data, 'assignedSellerOwnerUid', 128) &&
+        isOptionalString(data, 'defectsFound', 1500) &&
+        isOptionalString(data, 'correctiveAction', 1500) &&
+        (!('inspectionPhotos' in data) || isValidStringList(data.inspectionPhotos, 8));
+    }
+
+    function isManufacturingRequestCustomer(data) {
+      return isVerifiedUser() && (
+        (('customerUid' in data) && data.customerUid == request.auth.uid) ||
+        (request.auth.token.email is string && (
+          data.customerEmail == request.auth.token.email ||
+          data.customerEmail == request.auth.token.email.lower()
+        ))
+      );
+    }
+
+    function isAssignedManufacturer(data) {
+      return isVerifiedUser() &&
+        ('assignedSellerOwnerUid' in data) &&
+        data.assignedSellerOwnerUid == request.auth.uid;
+    }
+
+    function isAssignedParentManufacturer(requestId) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/manufacturingRequests/$(requestId)) &&
+        get(/databases/$(database)/documents/manufacturingRequests/$(requestId)).data.assignedSellerOwnerUid == request.auth.uid;
     }
 
     function isValidSupportConversation(data) {
@@ -491,6 +766,13 @@ service cloud.firestore {
           incoming().status == 'pending' &&
           incoming().tier == 'standard' &&
           incoming().isGoldSeller == false &&
+          (!('verificationLevel' in incoming()) || incoming().verificationLevel in ['New Seller', 'Information Submitted']) &&
+          !('verifiedAt' in incoming()) &&
+          !('verifiedByAdmin' in incoming()) &&
+          !('suspensionReason' in incoming()) &&
+          (!('manufacturerVerified' in incoming()) || incoming().manufacturerVerified == false) &&
+          !('verifiedProductionCapacity' in incoming()) &&
+          !('manufacturingCertifications' in incoming()) &&
           !('customCommissionRate' in incoming())
         )
       );
@@ -503,12 +785,13 @@ service cloud.firestore {
           incoming().status == existing().status &&
           incoming().tier == existing().tier &&
           incoming().isGoldSeller == existing().isGoldSeller &&
+          (!('verificationLevel' in incoming()) || ('verificationLevel' in existing() && incoming().verificationLevel == existing().verificationLevel)) &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'shopName', 'fullName', 'businessType', 'country', 'city',
             'description', 'productCategories', 'websiteUrl', 'businessExperience',
             'logoUrl', 'minOrderQtyDefault', 'customManufacturingOffered',
-            'customizationCapabilities', 'lastActiveAt', 'updatedAt'
+            'customizationCapabilities', 'manufacturingSpecialties', 'lastActiveAt', 'updatedAt'
           ])
         )
       );
@@ -528,18 +811,41 @@ service cloud.firestore {
       }
     }
 
-    // Customer Orders (Strict PII Isolation)
+    // Customer Orders (Strict PII Isolation + Verified Owner Payment Proof Submission)
     match /orders/{orderId} {
       allow list: if isAdmin() || (isVerifiedUser() && resource.data.customerUid == request.auth.uid);
       allow get: if isValidId(orderId) && (isAdmin() || (isVerifiedUser() && resource.data.customerUid == request.auth.uid));
       allow create: if isValidId(orderId) && isValidOrder(incoming()) && (
         isAdmin() || (
-          incoming().orderStatus == 'Order Received' &&
-          incoming().paymentStatus == 'Awaiting Review' &&
+          incoming().orderStatus in ['New Order', 'Order Received'] &&
+          incoming().paymentStatus in ['Awaiting Review', 'Awaiting Payment'] &&
+          !('paymentVerifiedAt' in incoming()) &&
+          !('paymentVerifiedBy' in incoming()) &&
+          !('shippingExpense' in incoming()) &&
+          !('refundAmount' in incoming()) &&
+          !('internalNotes' in incoming()) &&
           (!('customerUid' in incoming()) || incoming().customerUid == '' || (isVerifiedUser() && incoming().customerUid == request.auth.uid))
         )
       );
-      allow update, delete: if isValidId(orderId) && isAdmin();
+      allow update: if isValidId(orderId) && isValidOrder(incoming()) && (
+        isAdmin() ||
+        (
+          isVerifiedUser() &&
+          existing().customerUid == request.auth.uid &&
+          incoming().customerUid == existing().customerUid &&
+          incoming().orderNumber == existing().orderNumber &&
+          incoming().total == existing().total &&
+          incoming().createdAt == existing().createdAt &&
+          existing().orderStatus in ['New Order', 'Order Received', 'Under Review', 'Confirmed', 'Awaiting Payment', 'Payment Under Review'] &&
+          incoming().orderStatus == 'Payment Under Review' &&
+          incoming().paymentStatus in ['Payment Submitted', 'Payment Under Review'] &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'paymentMethod', 'paymentReference', 'paymentProofUrl', 'paymentProofNote',
+            'paymentSubmittedAt', 'paymentStatus', 'orderStatus', 'statusHistory', 'updatedAt'
+          ])
+        )
+      );
+      allow delete: if isValidId(orderId) && isAdmin();
     }
 
     // Order Tracking Lookup (No full PII, single-doc get only, no list scraping)
@@ -549,8 +855,8 @@ service cloud.firestore {
       allow create: if isValidId(orderNumber) && isValidOrderTracking(incoming()) &&
         incoming().orderNumber == orderNumber && (
           isAdmin() || (
-            incoming().orderStatus == 'Order Received' &&
-            incoming().paymentStatus == 'Awaiting Review'
+            incoming().orderStatus in ['New Order', 'Order Received'] &&
+            incoming().paymentStatus in ['Awaiting Review', 'Awaiting Payment']
           )
         );
       allow update, delete: if isValidId(orderNumber) && isAdmin();
@@ -561,7 +867,14 @@ service cloud.firestore {
       allow list: if isAdmin() || (isVerifiedUser() && resource.data.sellerOwnerUid == request.auth.uid);
       allow get: if isValidId(sellerOrderId) && (isAdmin() || (isVerifiedUser() && resource.data.sellerOwnerUid == request.auth.uid));
       allow create: if isValidId(sellerOrderId) && isValidSellerOrder(incoming()) && (
-        isAdmin() || !('authorizedCustomerEmail' in incoming())
+        isAdmin() || (
+          !('authorizedCustomerEmail' in incoming()) &&
+          isValidId(incoming().orderId) &&
+          existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId)) &&
+          incoming().commissionRate <= 50 &&
+          incoming().sellerEarnings <= incoming().grossAmount + 0.05 &&
+          incoming().adminEarnings <= incoming().grossAmount + 0.05
+        )
       );
       allow update: if isValidId(sellerOrderId) && isValidSellerOrder(incoming()) && (
         isAdmin() ||
@@ -576,7 +889,7 @@ service cloud.firestore {
           incoming().sellerEarnings == existing().sellerEarnings &&
           incoming().adminEarnings == existing().adminEarnings &&
           incoming().createdAt == existing().createdAt &&
-          incoming().orderStatus in ['Order Received', 'Confirmed', 'Processing', 'Shipped'] &&
+          incoming().orderStatus in ['New Order', 'Order Received', 'Confirmed', 'Processing', 'Ready for Shipment', 'Shipped'] &&
           incoming().diff(existing()).affectedKeys().hasOnly(['orderStatus', 'sellerPreparationConfirmed', 'updatedAt'])
         )
       );
@@ -599,17 +912,60 @@ service cloud.firestore {
       allow delete: if isValidId(customerUid) && isAdmin();
     }
 
-    // Product Reviews
+    // Product Reviews (Verified Buyers Only + Duplicate Blocked + Admin Moderation)
     match /reviews/{reviewId} {
       allow list: if true;
       allow get: if isValidId(reviewId);
-      allow create: if isValidId(reviewId) && isVerifiedUser() && isValidReview(incoming()) &&
-        incoming().authorUid == request.auth.uid &&
-        isValidId(incoming().productId);
-      allow update: if isValidId(reviewId) && isValidReview(incoming()) && (
-        isAdmin() || (isOwner(existing().authorUid) && incoming().authorUid == existing().authorUid && incoming().productId == existing().productId)
+      allow create: if isValidId(reviewId) && isValidReview(incoming()) && (
+        isAdmin() || (
+          isVerifiedUser() &&
+          incoming().authorUid == request.auth.uid &&
+          isValidId(incoming().productId) &&
+          reviewId == ('rev_' + incoming().productId + '_' + request.auth.uid) &&
+          incoming().verifiedPurchase == true &&
+          'orderId' in incoming() &&
+          isValidId(incoming().orderId) &&
+          exists(/databases/$(database)/documents/orders/$(incoming().orderId)) &&
+          get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.customerUid == request.auth.uid &&
+          (!('moderationStatus' in incoming()) || incoming().moderationStatus == 'approved') &&
+          !('moderatedAt' in incoming()) &&
+          !('moderatedBy' in incoming()) &&
+          (!('reportCount' in incoming()) || incoming().reportCount == 0)
+        )
       );
+      allow update: if isValidId(reviewId) && isValidReview(incoming()) && isAdmin();
       allow delete: if isValidId(reviewId) && (isAdmin() || isOwner(existing().authorUid));
+    }
+
+    // Customer Review Reports (Admin Moderation Queue)
+    match /reviewReports/{reportId} {
+      allow create: if isValidId(reportId) && isValidReviewReport(incoming()) &&
+        incoming().status == 'open' &&
+        !('adminNote' in incoming()) &&
+        !('resolvedBy' in incoming()) &&
+        !('resolvedAt' in incoming()) &&
+        exists(/databases/$(database)/documents/reviews/$(incoming().reviewId)) && (
+          isAdmin() ||
+          !('reporterUid' in incoming()) ||
+          incoming().reporterUid == '' ||
+          (isVerifiedUser() && incoming().reporterUid == request.auth.uid)
+        );
+      allow get, list, update, delete: if isValidId(reportId) && isAdmin();
+    }
+
+    // Security & Fraud Monitoring Events (Append-Only Open Events; Admin Read & Manage)
+    match /securityEvents/{eventId} {
+      allow create: if isValidId(eventId) && isValidSecurityEvent(incoming()) &&
+        incoming().status == 'open' &&
+        !('resolvedBy' in incoming()) &&
+        !('resolvedAt' in incoming()) &&
+        !('resolutionNote' in incoming()) && (
+          isAdmin() ||
+          !('actorUid' in incoming()) ||
+          incoming().actorUid == '' ||
+          (isSignedIn() && incoming().actorUid == request.auth.uid)
+        );
+      allow get, list, update, delete: if isValidId(eventId) && isAdmin();
     }
 
     // Marketplace Settings (Admin writable, public read for currencies/shipping/banners)
@@ -697,6 +1053,121 @@ service cloud.firestore {
       allow create: if isValidId(eventId) && isValidAnalyticsEvent(incoming());
       allow get, list, delete: if isAdmin();
       allow update: if false;
+    }
+
+    // Custom Clothing Manufacturing & Wholesale Requests (Zero-Trust Customer/Assigned Manufacturer Isolation)
+    match /manufacturingRequests/{requestId} {
+      allow get: if isValidId(requestId) && (
+        isAdmin() ||
+        isManufacturingRequestCustomer(existing()) ||
+        isAssignedManufacturer(existing())
+      );
+      allow list: if isAdmin() || (
+        isVerifiedUser() && (
+          resource.data.customerUid == request.auth.uid ||
+          resource.data.assignedSellerOwnerUid == request.auth.uid ||
+          (request.auth.token.email is string && (
+            resource.data.customerEmail == request.auth.token.email ||
+            resource.data.customerEmail == request.auth.token.email.lower()
+          ))
+        )
+      );
+      allow create: if isValidId(requestId) && isValidManufacturingRequest(incoming()) && (
+        isAdmin() || (
+          incoming().status == 'Request Received' &&
+          !('assignedSellerId' in incoming()) &&
+          !('assignedSellerOwnerUid' in incoming()) &&
+          !('quotation' in incoming()) &&
+          !('linkedOrderId' in incoming()) &&
+          !('linkedOrderNumber' in incoming()) &&
+          !('qualityInspectionSummary' in incoming()) &&
+          (!('customerUid' in incoming()) || incoming().customerUid == '' || (isVerifiedUser() && incoming().customerUid == request.auth.uid))
+        )
+      );
+      allow update: if isValidId(requestId) && isValidManufacturingRequest(incoming()) && (
+        isAdmin() ||
+        (
+          isManufacturingRequestCustomer(existing()) &&
+          incoming().id == existing().id &&
+          incoming().requestNumber == existing().requestNumber &&
+          incoming().customerEmail == existing().customerEmail &&
+          incoming().createdAt == existing().createdAt &&
+          (!('assignedSellerId' in existing()) ? !('assignedSellerId' in incoming()) : incoming().assignedSellerId == existing().assignedSellerId) &&
+          (!('assignedSellerOwnerUid' in existing()) ? !('assignedSellerOwnerUid' in incoming()) : incoming().assignedSellerOwnerUid == existing().assignedSellerOwnerUid) &&
+          (!('qualityInspectionSummary' in existing()) ? !('qualityInspectionSummary' in incoming()) : incoming().qualityInspectionSummary == existing().qualityInspectionSummary) &&
+          incoming().status in ['Customer Approved', 'Quotation Rejected', 'Order Created', existing().status] &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'quotation', 'quotationHistory', 'linkedOrderId',
+            'linkedOrderNumber', 'sampleOrder', 'activityHistory', 'updatedAt'
+          ])
+        ) ||
+        (
+          isAssignedManufacturer(existing()) &&
+          incoming().id == existing().id &&
+          incoming().requestNumber == existing().requestNumber &&
+          incoming().customerEmail == existing().customerEmail &&
+          incoming().assignedSellerOwnerUid == existing().assignedSellerOwnerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'quotation', 'quotationHistory', 'sampleOrder',
+            'production', 'qualityInspectionSummary', 'activityHistory', 'updatedAt'
+          ])
+        )
+      );
+      allow delete: if isValidId(requestId) && isAdmin();
+
+      // Strictly isolated internal factory & cost notes (Customers cannot read or write)
+      match /internal/notes {
+        allow get: if isValidId(requestId) && (isAdmin() || isAssignedParentManufacturer(requestId));
+        allow list: if false;
+        allow create, update: if isValidId(requestId) &&
+          isValidManufacturingInternalNote(incoming(), requestId) &&
+          (isAdmin() || isAssignedParentManufacturer(requestId));
+        allow delete: if isValidId(requestId) && isAdmin();
+      }
+    }
+
+    // Non-PII Manufacturing & Wholesale Milestone Tracking (Single-Doc Get by Request Number)
+    match /manufacturingTracking/{requestNumber} {
+      allow get: if isValidId(requestNumber);
+      allow list: if false;
+      allow create: if isValidId(requestNumber) && isValidManufacturingTracking(incoming()) &&
+        incoming().requestNumber == requestNumber && (
+          isAdmin() || (
+            incoming().status == 'Request Received' &&
+            !('qcPassed' in incoming()) &&
+            !('linkedOrderNumber' in incoming())
+          )
+        );
+      allow update: if isValidId(requestNumber) && isValidManufacturingTracking(incoming()) &&
+        incoming().requestNumber == requestNumber &&
+        incoming().emailHash == existing().emailHash && (
+          isAdmin() || (
+            exists(/databases/$(database)/documents/manufacturingRequests/$(requestNumber)) && (
+              isAssignedManufacturer(get(/databases/$(database)/documents/manufacturingRequests/$(requestNumber)).data) ||
+              isManufacturingRequestCustomer(get(/databases/$(database)/documents/manufacturingRequests/$(requestNumber)).data)
+            )
+          )
+        );
+      allow delete: if isValidId(requestNumber) && isAdmin();
+    }
+
+    // 10-Point Verified Quality Inspection Reports (Non-PII)
+    match /qualityInspections/{inspectionId} {
+      allow list: if true;
+      allow get: if isValidId(inspectionId);
+      allow create, update: if isValidId(inspectionId) && isValidQualityInspection(incoming()) && (
+        isAdmin() || (
+          isVerifiedUser() &&
+          incoming().inspectorUid == request.auth.uid &&
+          'requestId' in incoming() &&
+          isValidId(incoming().requestId) &&
+          exists(/databases/$(database)/documents/manufacturingRequests/$(incoming().requestId)) &&
+          get(/databases/$(database)/documents/manufacturingRequests/$(incoming().requestId)).data.assignedSellerOwnerUid == request.auth.uid &&
+          (!('assignedSellerOwnerUid' in incoming()) || incoming().assignedSellerOwnerUid == request.auth.uid)
+        )
+      );
+      allow delete: if isValidId(inspectionId) && isAdmin();
     }
   }
 }

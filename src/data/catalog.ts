@@ -1,6 +1,7 @@
 import {
   BlogPost,
   CurrencyOption,
+  CustomManufacturingCategory,
   MarketplaceSettings,
   Product,
   Seller,
@@ -10,6 +11,7 @@ import sialkotFactoryImg from '../assets/images/wlord_sialkot_factory_1796145262
 import leatherJacketImg from '../assets/images/wlord_leather_jacket_1796145262351.jpg';
 import footballKitImg from '../assets/images/wlord_football_kit_1796145262984.jpg';
 import { DEFAULT_COMMISSION_RATES } from '../services/commissionUtils';
+import { DEFAULT_TRUST_PAGES } from '../services/securityUtils';
 import { EXPANDED_CATALOG_PRODUCTS } from './expandedCatalog';
 
 export const BRAND_LOGO_URL =
@@ -47,9 +49,129 @@ export const DEFAULT_CURRENCIES: CurrencyOption[] = [
   { code: 'PKR', symbol: 'Rs ', rate: 278, label: 'Pakistani Rupee', enabled: true },
 ];
 
+export const DEFAULT_CUSTOM_MANUFACTURING_CATEGORIES: CustomManufacturingCategory[] = [
+  {
+    id: 'mfg-custom-hoodies',
+    name: 'Custom Hoodies',
+    slug: 'custom-hoodies',
+    description: 'Cut-and-sew heavyweight French terry & brushed fleece hoodies (320–500 GSM) with custom washes, puff print, and woven labels.',
+    minOrderQty: 25,
+    customizableOptions: ['Fabric GSM & Dye', '3D Puff / Screen Print', 'Embroidery', 'Woven Neck & Care Labels'],
+    displayOrder: 1,
+  },
+  {
+    id: 'mfg-custom-tshirts',
+    name: 'Custom T-Shirts',
+    slug: 'custom-tshirts',
+    description: 'Boxy streetwear, oversized drop-shoulder, and athletic combed cotton jersey tees graded for US, UK, and EU labels.',
+    minOrderQty: 30,
+    customizableOptions: ['180–280 GSM Combed Cotton', 'DTF / Silk Screen', 'Custom Neck Ribbing', 'Acid / Enzyme Wash'],
+    displayOrder: 2,
+  },
+  {
+    id: 'mfg-custom-tracksuits',
+    name: 'Custom Tracksuits',
+    slug: 'custom-tracksuits',
+    description: 'Coordinated zip jackets and tapered joggers in scuba knit, poly-tricot, or heavy brushed fleece for clubs and brands.',
+    minOrderQty: 20,
+    customizableOptions: ['Tech Fleece or Tricot', 'Custom Piping & Zippers', 'Club Crest Embroidery', 'Matched Size Runs'],
+    displayOrder: 3,
+  },
+  {
+    id: 'mfg-sportswear',
+    name: 'Sportswear',
+    slug: 'sportswear',
+    description: 'Moisture-wicking athletic tops, basketball kits, baseball jerseys, training shorts, and compression apparel.',
+    minOrderQty: 15,
+    customizableOptions: ['Sublimation Printing', 'Pin-Mesh & 4-Way Stretch', 'Custom Athletic Grading', 'Numbering & Names'],
+    displayOrder: 4,
+  },
+  {
+    id: 'mfg-football-jerseys',
+    name: 'Football Jerseys',
+    slug: 'football-jerseys',
+    description: 'Match-grade football kits and fan supporter jerseys featuring laser-cut ventilation panels and fade-proof dye sublimation.',
+    minOrderQty: 15,
+    customizableOptions: ['All-Over Sublimation', 'Heat-Applied Club Crests', 'Collar Styles', 'Player Name & Number Sets'],
+    displayOrder: 5,
+  },
+  {
+    id: 'mfg-team-uniforms',
+    name: 'Team Uniforms',
+    slug: 'team-uniforms',
+    description: 'End-to-end academy, school, and league uniform programs including home/away jerseys, shorts, tracksuits, and warmups.',
+    minOrderQty: 15,
+    customizableOptions: ['Multi-Garment Kit Packs', 'Tackle-Twill & Sublimation', 'Youth to 5XL Grading', 'Roster Packing'],
+    displayOrder: 6,
+  },
+  {
+    id: 'mfg-jackets',
+    name: 'Jackets',
+    slug: 'jackets',
+    description: 'Varsity bombers, insulated puffers, windbreakers, and sideline coach jackets tailored for streetwear and athletic labels.',
+    minOrderQty: 20,
+    customizableOptions: ['Wool Melton / Ripstop Nylon', 'Chenille Patches', 'Quilted Insulated Linings', 'Custom Snap Hardware'],
+    displayOrder: 7,
+  },
+  {
+    id: 'mfg-leather-jackets',
+    name: 'Leather Jackets',
+    slug: 'leather-jackets',
+    description: 'Hand-cut Sialkot cowhide, sheepskin, and lambskin moto, bomber, and biker jackets built with YKK metal hardware.',
+    minOrderQty: 10,
+    customizableOptions: ['Aniline Cowhide / Lambskin', 'YKK Brass/Gunmetal Zips', 'Embossed Branding', 'Custom Made-to-Measure'],
+    displayOrder: 8,
+  },
+  {
+    id: 'mfg-caps',
+    name: 'Caps',
+    slug: 'caps',
+    description: 'Structured 6-panel, dad hats, trucker mesh, and flat-brim snapback headwear with 3D puff embroidery and woven patches.',
+    minOrderQty: 50,
+    customizableOptions: ['3D Puff Embroidery', 'Custom Seam Tape', 'Metal / Snap Closures', 'Custom Crown Colors'],
+    displayOrder: 9,
+  },
+  {
+    id: 'mfg-custom-collections',
+    name: 'Custom Clothing Collections',
+    slug: 'custom-clothing-collections',
+    description: 'Cohesive seasonal capsule drops pairing outerwear, fleece, tees, and headwear engineered from your tech packs.',
+    minOrderQty: 30,
+    customizableOptions: ['Multi-SKU Capsule Grading', 'Unified Pantone Dye Lots', 'Custom Hangtags & Packaging', 'Pre-Production Samples'],
+    displayOrder: 10,
+  },
+  {
+    id: 'mfg-private-label',
+    name: 'Private Label Clothing',
+    slug: 'private-label-clothing',
+    description: 'White-label and OEM brand manufacturing with zero-factory attribution, custom woven labels, polybags, and retail finishing.',
+    minOrderQty: 25,
+    customizableOptions: ['Custom Woven & Care Labels', 'Branded Frosted Polybags', 'Tech Pack Pattern Making', 'Blind Drop / Export Ship'],
+    displayOrder: 11,
+  },
+  {
+    id: 'mfg-bulk-production',
+    name: 'Bulk Clothing Production',
+    slug: 'bulk-clothing-production',
+    description: 'High-capacity wholesale and institutional production runs with tiered volume pricing and 10-point batch QC inspection.',
+    minOrderQty: 100,
+    customizableOptions: ['Tiered Wholesale Pricing', 'Carton Barcoding', '10-Point Batch QC Report', 'Air & Sea Freight Support'],
+    displayOrder: 12,
+  },
+];
+
 export const DEFAULT_MARKETPLACE_SETTINGS: MarketplaceSettings = {
   freeShippingThreshold: 100,
   standardShippingFee: 15,
+  countryShippingRates: {
+    'Pakistan': 6,
+    'United Arab Emirates': 14,
+    'United Kingdom': 16,
+    'United States': 18,
+    'Germany': 16,
+    'Canada': 18,
+  },
+  customManufacturingCategories: DEFAULT_CUSTOM_MANUFACTURING_CATEGORIES,
   defaultCurrency: 'USD',
   currencies: DEFAULT_CURRENCIES,
   commissionRates: {
@@ -109,17 +231,38 @@ export const DEFAULT_MARKETPLACE_SETTINGS: MarketplaceSettings = {
       'Hello {customerName}, your order {orderNumber} is confirmed by our Sialkot export desk. Current status: {orderStatus}.',
     awaitingPayment:
       'Hello {customerName}, order {orderNumber} (${total} USD) is approved and awaiting payment via your authorized link: {paymentLink}',
+    paymentSubmitted:
+      'Hello {customerName}, we received your payment reference ({paymentReference}) for order {orderNumber}. Our finance team will manually verify and confirm receipt shortly.',
     paymentReceived:
-      'Thank you {customerName}. Payment has been verified for order {orderNumber}. Production and export preparation are scheduled.',
+      'Thank you {customerName}. Payment has been verified and confirmed for order {orderNumber}. Production and export preparation are scheduled.',
+    paymentRejected:
+      'Hello {customerName}, your payment submission for order {orderNumber} could not be matched ({note}). Please re-check your transfer details or submit updated proof in My Account.',
     orderProcessing:
       'Hello {customerName}, your order {orderNumber} is currently in processing and quality inspection.',
+    orderReadyForShipment:
+      'Hello {customerName}, your order {orderNumber} has completed quality inspection and is Ready for Shipment from Sialkot.',
     orderShipped:
-      'Hello {customerName}, your order {orderNumber} has shipped from Sialkot. Track status at {trackingUrl}.',
+      'Hello {customerName}, your order {orderNumber} has shipped via {shippingCarrier} (Tracking: {trackingNumber}). Track status at {trackingUrl}.',
     orderDelivered:
       'Hello {customerName}, order {orderNumber} is marked as delivered. Contact our support desk if you need any post-delivery assistance.',
+    orderCancelled:
+      'Hello {customerName}, order {orderNumber} has been cancelled. Contact our export support desk if you have any questions.',
+    orderRefunded:
+      'Hello {customerName}, refund processing is recorded for order {orderNumber}. View status in your Customer Account.',
     supportEnquiryReceived:
       'Hello {customerName}, we have logged your human support request ({enquiryId}). An administrator will respond to {customerEmail}.',
+    manufacturingRequestReceived:
+      'Hello {customerName}, your manufacturing request {requestNumber} ({productName}, Qty: {quantity}) has been received by W LORD MARKET. Track status: {trackingUrl}',
+    quotationReady:
+      'Hello {customerName}, your formal manufacturing quotation for {requestNumber} (${total} USD, valid until {expiryDate}) is ready to review & approve in My Account.',
+    sampleUpdated:
+      'Hello {customerName}, sample order status for {requestNumber} is now "{sampleStage}". Review updates in My Account or Track Order.',
+    productionStarted:
+      'Hello {customerName}, bulk production for {requestNumber} is now at stage "{productionStage}". Estimated completion: {estimatedCompletionDate}.',
+    qcCompleted:
+      'Hello {customerName}, 10-point quality control inspection for {requestNumber} is complete ({qcOutcome}). View inspection details in My Account.',
   },
+  trustPages: DEFAULT_TRUST_PAGES,
   payoneerWorkflowNote:
     'Orders undergo manual Admin approval before Payoneer or direct invoice links are dispatched to verify stock and custom sizing.',
 };
@@ -145,6 +288,9 @@ export const SEEDED_SELLERS: Seller[] = [
       'Custom Pantone dyeing, woven neck tags, 3D puff embroidery, silk-screen & DTF printing, full tech-pack OEM cut-and-sew.',
     status: 'active',
     tier: 'gold',
+    verificationLevel: 'Verified Seller',
+    verifiedAt: '2025-01-10T09:00:00.000Z',
+    verifiedByAdmin: 'ukusa2439@gmail.com',
     isGoldSeller: true,
     rank: 1,
     customCommissionRate: 0,
@@ -173,6 +319,9 @@ export const SEEDED_SELLERS: Seller[] = [
       'Full-dye fade-proof sublimation, custom player names & numbers, laser-cut breathable panels, heat-applied club crests.',
     status: 'active',
     tier: 'gold',
+    verificationLevel: 'Verified Seller',
+    verifiedAt: '2025-02-01T09:00:00.000Z',
+    verifiedByAdmin: 'ukusa2439@gmail.com',
     isGoldSeller: true,
     rank: 2,
     customCommissionRate: 3,
@@ -201,6 +350,9 @@ export const SEEDED_SELLERS: Seller[] = [
       'Full-grain aniline hide selection, YKK solid brass hardware, quilted satin linings, chenille varsity patches, custom sizing.',
     status: 'active',
     tier: 'gold',
+    verificationLevel: 'Verified Seller',
+    verifiedAt: '2025-03-14T09:00:00.000Z',
+    verifiedByAdmin: 'ukusa2439@gmail.com',
     isGoldSeller: true,
     rank: 3,
     customCommissionRate: 3,
@@ -229,6 +381,9 @@ export const SEEDED_SELLERS: Seller[] = [
       'Tackle-twill numbering, porthole mesh cuts, 4-way stretch athletic grading, bulk club & school outfitting.',
     status: 'active',
     tier: 'seller',
+    verificationLevel: 'Verified Seller',
+    verifiedAt: '2025-04-22T09:00:00.000Z',
+    verifiedByAdmin: 'ukusa2439@gmail.com',
     isGoldSeller: false,
     rank: 4,
     customCommissionRate: 4,
@@ -887,5 +1042,13 @@ export const FAQ_ITEMS = [
   {
     q: 'How do third-party sellers join W LORD MARKET?',
     a: 'Manufacturers and apparel brands can apply via the Seller Registration page using Google Sign-In. All new seller stores begin in Pending status until verified and approved by a W LORD MARKET administrator.',
+  },
+  {
+    q: 'How do custom clothing manufacturing quotes and sample orders work?',
+    a: 'Submit a Custom Quote or Sample Order from Custom Manufacturing with your garment specifications, quantities, size breakdown, and artwork (.jpg, .png, .webp, .pdf, .svg, or .ai up to 2 MB). Our desk reviews and assigns a manufacturer, issues an itemized USD quotation, and creates a formal unpaid order only once you accept the quote.',
+  },
+  {
+    q: 'What does your 10-point Quality Control inspection cover?',
+    a: 'Every bulk inspection checks fabric GSM & quality, Pantone color consistency, size measurements, stitching, printing, embroidery, logo placement, garment finishing, quantity accuracy, and export packaging—with inspection notes and photos logged to your order.',
   },
 ];

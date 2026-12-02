@@ -20,6 +20,25 @@ const Admin = lazy(() => import('./pages/Admin'));
 const Blog = lazy(() => import('./pages/Blog'));
 const BlogPost = lazy(() => import('./pages/BlogPost'));
 const Wholesale = lazy(() => import('./pages/Wholesale'));
+const CustomManufacturing = lazy(() => import('./pages/CustomManufacturing'));
+const WholesaleOrders = lazy(() => import('./pages/WholesaleOrders'));
+const PrivateLabelPage = lazy(() =>
+  import('./pages/ManufacturingInfoPages').then((m) => ({ default: m.PrivateLabelPage }))
+);
+const HowProductionWorksPage = lazy(() =>
+  import('./pages/ManufacturingInfoPages').then((m) => ({ default: m.HowProductionWorksPage }))
+);
+const RequestSamplePage = lazy(() =>
+  import('./pages/ManufacturingInfoPages').then((m) => ({ default: m.RequestSamplePage }))
+);
+const QualityControlPage = lazy(() =>
+  import('./pages/ManufacturingInfoPages').then((m) => ({ default: m.QualityControlPage }))
+);
+const ManufacturersDirectoryPage = lazy(() =>
+  import('./pages/ManufacturingInfoPages').then((m) => ({
+    default: m.ManufacturersDirectoryPage,
+  }))
+);
 const BecomeSeller = lazy(() => import('./pages/BecomeSeller'));
 const CampaignLanding = lazy(() => import('./pages/CampaignLanding'));
 const AboutUs = lazy(() =>
@@ -76,6 +95,13 @@ export default function App() {
                 <Route path="/blog" element={<Blog />} />
                 <Route path="/blog/:slug" element={<BlogPost />} />
                 <Route path="/wholesale" element={<Wholesale />} />
+                <Route path="/custom-manufacturing" element={<CustomManufacturing />} />
+                <Route path="/wholesale-orders" element={<WholesaleOrders />} />
+                <Route path="/private-label" element={<PrivateLabelPage />} />
+                <Route path="/how-production-works" element={<HowProductionWorksPage />} />
+                <Route path="/request-sample" element={<RequestSamplePage />} />
+                <Route path="/quality-control" element={<QualityControlPage />} />
+                <Route path="/manufacturers" element={<ManufacturersDirectoryPage />} />
                 <Route path="/become-a-seller" element={<BecomeSeller />} />
                 <Route path="/campaigns" element={<CampaignLanding />} />
                 <Route path="/campaigns/:slug" element={<CampaignLanding />} />

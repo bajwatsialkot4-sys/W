@@ -152,15 +152,27 @@ export const Wholesale: React.FC = () => {
             <div className="flex flex-wrap gap-3 pt-2">
               <a
                 href="#wholesale-form"
-                className="bg-[#1D4ED8] hover:bg-blue-600 text-white px-6 py-3 text-xs font-bold uppercase tracking-widest transition-colors"
+                className="bg-[#1D4ED8] hover:bg-blue-600 text-white px-5 py-3 text-xs font-bold uppercase tracking-widest transition-colors"
               >
-                Request Wholesale Quote
+                Quick Wholesale Inquiry
               </a>
               <Link
-                to="/products?category=custom"
-                className="border border-white/30 hover:border-white text-white px-6 py-3 text-xs font-bold uppercase tracking-widest transition-colors"
+                to="/custom-manufacturing"
+                className="border border-white/30 hover:border-white text-white px-5 py-3 text-xs font-bold uppercase tracking-widest transition-colors"
               >
-                Browse Custom Listings
+                Custom Manufacturing Hub
+              </Link>
+              <Link
+                to="/wholesale-orders"
+                className="border border-white/30 hover:border-white text-white px-5 py-3 text-xs font-bold uppercase tracking-widest transition-colors"
+              >
+                Wholesale Order Desk
+              </Link>
+              <Link
+                to="/request-sample"
+                className="border border-white/30 hover:border-white text-white px-5 py-3 text-xs font-bold uppercase tracking-widest transition-colors"
+              >
+                Request Sample
               </Link>
             </div>
           </div>
