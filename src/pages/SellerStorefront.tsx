@@ -13,8 +13,14 @@ import { useStore } from '../context/StoreContext';
 import { getSellerTierLabel, isProductPubliclyVisible } from '../services/commissionUtils';
 import { sanitizeSafeUrl } from '../services/authUtils';
 import { INTERNATIONAL_DESTINATIONS } from '../services/marketingUtils';
+import {
+  computeProductReviewStats,
+  isSellerVerifiedPublicly,
+  resolveSellerVerificationLevel,
+} from '../services/securityUtils';
 import ProductCard from '../components/ProductCard';
 import ProductImage from '../components/ProductImage';
+import NotFound from './NotFound';
 import SEO from '../components/SEO';
 
 export const SellerStorefront: React.FC = () => {
@@ -49,7 +55,7 @@ export const SellerStorefront: React.FC = () => {
 
   const sellerReviews = useMemo(() => {
     const productIds = new Set(sellerProducts.map((p) => p.id));
-    return reviews.filter((r) => productIds.has(r.productId));
+    return computeProductReviewStats(reviews.filter((r) => productIds.has(r.productId))).visibleReviews;
   }, [reviews, sellerProducts]);
 
   const avgReviewScore = useMemo(() => {
@@ -64,22 +70,7 @@ export const SellerStorefront: React.FC = () => {
   }, [qualityInspections, seller]);
 
   if (!seller || seller.status !== 'active') {
-    return (
-      <div className="max-w-3xl mx-auto px-4 py-20 text-center">
-        <h1 className="font-display text-3xl font-extrabold uppercase mb-3">
-          Storefront Not Found
-        </h1>
-        <p className="text-sm text-gray-600 mb-6">
-          This seller storefront is either pending review or does not exist.
-        </p>
-        <Link
-          to="/products"
-          className="inline-block bg-[#0D0F12] text-white px-6 py-3 text-xs font-bold uppercase tracking-widest"
-        >
-          Explore Main Catalog
-        </Link>
-      </div>
-    );
+    return <NotFound />;
   }
 
   const safeWebsiteUrl = sanitizeSafeUrl(seller.websiteUrl, false);
@@ -115,17 +106,22 @@ export const SellerStorefront: React.FC = () => {
   return (
     <div className="bg-[#F8F9FA] min-h-screen py-10 px-4">
       <SEO
-        title={`${seller.shopName} — W LORD MARKET Verified Seller`}
+        title={`${seller.shopName} — W LORD MARKET Seller Storefront`}
         description={
           seller.description ||
           `Shop factory-direct apparel and sportswear from ${seller.shopName} (${seller.businessType || 'Manufacturer'}) in ${seller.city || 'Sialkot'}, ${seller.country || 'Pakistan'}.`
         }
         canonicalPath={`/seller/${seller.showName}`}
+        breadcrumbs={[
+          { name: 'Home', path: '/' },
+          { name: 'Sellers', path: '/seller-ranking' },
+          { name: seller.shopName, path: `/seller/${seller.showName}` },
+        ]}
         schemaJson={{
           '@context': 'https://schema.org',
           '@type': 'Store',
           name: seller.shopName,
-          url: `https://www.wlordmarket.com/#/seller/${seller.showName}`,
+          url: `https://www.wlordmarket.com/seller/${seller.showName}`,
           address: {
             '@type': 'PostalAddress',
             addressLocality: seller.city || 'Sialkot',
@@ -148,6 +144,15 @@ export const SellerStorefront: React.FC = () => {
             )}
             <div>
               <div className="flex flex-wrap items-center gap-2 mb-2">
+                {isSellerVerifiedPublicly(seller) ? (
+                  <span className="inline-flex items-center gap-1 text-emerald-300 text-xs font-bold uppercase tracking-widest">
+                    <ShieldCheck size={14} /> Verified Seller
+                  </span>
+                ) : (
+                  <span className="text-amber-300 text-xs font-bold uppercase tracking-widest">
+                    {resolveSellerVerificationLevel(seller)}
+                  </span>
+                )}
                 {seller.manufacturerVerified && (
                   <span className="inline-flex items-center gap-1 text-emerald-300 text-xs font-bold uppercase tracking-widest">
                     <CheckCircle2 size={14} /> Verified Manufacturer
@@ -159,7 +164,7 @@ export const SellerStorefront: React.FC = () => {
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 text-[#60A5FA] text-xs font-bold uppercase tracking-widest">
-                    <ShieldCheck size={14} /> {getSellerTierLabel(seller.tier)}
+                    {getSellerTierLabel(seller.tier)}
                   </span>
                 )}
                 {seller.businessExperience && (

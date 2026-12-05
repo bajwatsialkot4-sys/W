@@ -1,11 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { Package } from 'lucide-react';
+import {
+  buildCloudinarySrcSet,
+  buildResponsiveCloudinaryUrl,
+  recordBrokenProductImage,
+} from '../services/seoPerformanceUtils';
 
 interface ProductImageProps {
   src?: string;
   alt: string;
   className?: string;
   loading?: 'lazy' | 'eager';
+  sizes?: string;
 }
 
 export const ProductImage: React.FC<ProductImageProps> = ({
@@ -13,6 +19,7 @@ export const ProductImage: React.FC<ProductImageProps> = ({
   alt,
   className = 'w-full h-full object-cover',
   loading = 'lazy',
+  sizes = '(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw',
 }) => {
   const [failed, setFailed] = useState(false);
 
@@ -31,14 +38,22 @@ export const ProductImage: React.FC<ProductImageProps> = ({
     );
   }
 
+  const optimizedSrc = buildResponsiveCloudinaryUrl(src, 800);
+  const srcSet = buildCloudinarySrcSet(src);
+
   return (
     <img
-      src={src}
+      src={optimizedSrc}
+      srcSet={srcSet}
+      sizes={srcSet ? sizes : undefined}
       alt={alt}
       loading={loading}
       decoding="async"
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      onError={() => {
+        recordBrokenProductImage(src);
+        setFailed(true);
+      }}
       className={className}
     />
   );

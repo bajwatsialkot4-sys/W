@@ -14,6 +14,9 @@
 11. `/sellerOrders/{sellerOrderId}` creation must atomically bind to an existing or batched `/orders/{orderId}` (`existsAfter`), preventing standalone forged commission/earnings splits.
 12. Product reviews (`/reviews/{reviewId}`) require a verified Google account AND an existing owned order (`exists(/orders/$(incoming().orderId))`) with deterministic duplicate-blocking (`rev_<productId>_<uid>`) and Admin-only moderation (`moderationStatus`).
 13. Fraud & security monitoring logs (`/securityEvents/{eventId}`) and `/reviewReports/{reportId}` are strictly Admin-readable/resolvable so attackers cannot enumerate fraud rules or flagged user data.
+14. Global promotional coupons (`/coupons/{couponId}`) and seasonal campaigns/banners (`/promotions/{promoId}`) are strictly Admin-writable; sellers and customers cannot mutate coupon percentages or list private coupon lists.
+15. Customer loyalty accounts (`/loyaltyAccounts/{uid}`) and point transactions (`/pointTransactions/{txId}`) forbid non-admin users from increasing `availablePoints`, `lifetimePointsEarned`, `totalQualifyingSpend`, or self-promoting `tier` (only Admin-verified payment confirmations can credit points or upgrade tiers).
+16. Customer referrals (`/referrals/{referralId}`) block self-referrals (`referrerUid == referredUid`) and fake pre-approved bonuses at the rule layer, while abandoned cart drafts (`/abandonedCarts/{uid}`) isolate strictly to the owning user or Admin.
 
 ## 2. The "Dirty Dozen+" Adversarial Payloads
 1. **Self-Promote Admin**: Non-admin user tries to write `/admins/{uid}` (`PERMISSION_DENIED`).
@@ -35,6 +38,7 @@
 17. **Forged SellerOrder Split**: Attacker writes `/sellerOrders/{id}` referencing a non-existent `orderId` or invalid `commissionRate > 50` (`PERMISSION_DENIED`).
 18. **Unverified / Fake Review Injection**: User tries to create `/reviews/{id}` without an owned `orderId` or pre-hides/manipulates `moderationStatus` (`PERMISSION_DENIED`).
 19. **Security Event Enumeration**: Non-admin executes `list` or `get` on `/securityEvents` or `/reviewReports` (`PERMISSION_DENIED`).
-
-
-
+20. **Coupon Tampering & Enumeration**: Seller or customer tries to `list` `/coupons` or create `/coupons/FREE100` (`PERMISSION_DENIED`).
+21. **Loyalty Points & VIP Self-Inflation**: Customer updates `/loyaltyAccounts/{uid}` attempting to increase `availablePoints` or assign `tier: 'VIP Customer'`, or creates positive `/pointTransactions` (`PERMISSION_DENIED`).
+22. **Self-Referral Reward Farming**: User creates `/referrals/{id}` with `referrerUid == auth.uid` and `status: 'approved'` (`PERMISSION_DENIED`).
+23. **Cross-User Abandoned Cart Scraping**: User A tries to `get` `/abandonedCarts/{userB}` or `list` `/abandonedCarts` (`PERMISSION_DENIED`).

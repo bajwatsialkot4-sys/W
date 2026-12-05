@@ -11,22 +11,28 @@ import {
   collection,
   deleteDoc,
   doc,
+  DocumentData,
   getDoc,
   getDocs,
   onSnapshot,
   orderBy,
   query,
+  QueryDocumentSnapshot,
   setDoc,
+  startAfter,
   updateDoc,
   where,
   writeBatch,
   limit,
 } from 'firebase/firestore';
 import {
+  AbandonedCart,
   AdminAuditLog,
   AnalyticsEvent,
   AnalyticsEventType,
   CartItem,
+  Coupon,
+  CouponRedemption,
   CurrencyCode,
   CurrencyOption,
   CustomManufacturingCategory,
@@ -35,6 +41,7 @@ import {
   Inquiry,
   LanguageCode,
   LanguageOption,
+  LoyaltyAccount,
   ManufacturingActivityEntry,
   ManufacturingAttachment,
   ManufacturingInternalNote,
@@ -50,19 +57,30 @@ import {
   OrderTracking,
   PaymentMethodType,
   PaymentStatus,
+  PointTransaction,
   Product,
   ProductApprovalStatus,
   ProductionStage,
+  PromotionCampaign,
   QualityInspection,
   QualityInspectionChecklistItem,
+  ReferralRecord,
   Review,
+  ReviewModerationStatus,
+  ReviewReport,
+  ReviewReportReason,
   SampleOrderStage,
+  SecurityEvent,
+  SecurityEventType,
+  SecuritySeverity,
   Seller,
   SellerOrder,
   SellerPayout,
   SellerPrivate,
   SellerStatus,
   SellerTier,
+  SellerVerificationHistoryEntry,
+  SellerVerificationLevel,
   SupportConversation,
   SupportMessage,
   SupportTicketStatus,
@@ -105,6 +123,25 @@ import {
   toManufacturingTrackingSummary,
 } from '../services/manufacturingUtils';
 import { captureUtmParams, trackGa4Event } from '../services/marketingUtils';
+import {
+  assessCheckoutOrderRisk,
+  DEFAULT_TRUST_PAGES,
+  findEligibleOrderForProductReview,
+  sanitizeSellerSelfUpdate,
+  validatePaymentReferenceSubmission,
+} from '../services/securityUtils';
+import {
+  calculateEarnedPointsForOrder,
+  calculateMaxRedeemablePoints,
+  DEFAULT_FIRST_ORDER_OFFER,
+  DEFAULT_LOYALTY_CONFIG,
+  DEFAULT_REFERRAL_CONFIG,
+  evaluateCouponRules,
+  generateCustomerReferralCode,
+  normalizeCouponCode,
+  resolveLoyaltyTierFromHistory,
+} from '../services/loyaltyUtils';
+import { expandSearchTokens } from '../services/seoPerformanceUtils';
 import {
   DEFAULT_CURRENCIES,
   DEFAULT_MARKETPLACE_SETTINGS,
@@ -193,6 +230,9 @@ export interface CheckoutInput {
   address: string;
   postalCode: string;
   paymentMethod?: PaymentMethodType;
+  couponCode?: string;
+  pointsToRedeem?: number;
+  referralCode?: string;
 }
 
 export interface RegisterSellerInput {
@@ -233,6 +273,16 @@ export interface StoreContextValue {
   supportConversations: SupportConversation[];
   analyticsEvents: AnalyticsEvent[];
   reviews: Review[];
+  reviewReports: ReviewReport[];
+  securityEvents: SecurityEvent[];
+  coupons: Coupon[];
+  couponRedemptions: CouponRedemption[];
+  loyaltyAccount: LoyaltyAccount | null;
+  loyaltyAccounts: LoyaltyAccount[];
+  pointTransactions: PointTransaction[];
+  referrals: ReferralRecord[];
+  promotions: PromotionCampaign[];
+  abandonedCarts: AbandonedCart[];
   manufacturingRequests: ManufacturingRequest[];
   qualityInspections: QualityInspection[];
   settings: MarketplaceSettings;
@@ -269,6 +319,15 @@ export interface StoreContextValue {
   removeFromCart: (productId: string, selectedSize: string, selectedColor: string) => void;
   clearCart: () => void;
   searchProducts: (queryTerm: string, categoryFilter?: string) => Product[];
+  fetchProductsPage: (options?: {
+    pageSize?: number;
+    cursor?: QueryDocumentSnapshot<DocumentData> | null;
+    category?: string;
+  }) => Promise<{
+    items: Product[];
+    lastDoc: QueryDocumentSnapshot<DocumentData> | null;
+    hasMore: boolean;
+  }>;
   getShippingFeeForCountry: (country?: string) => number;
   getCommissionRateForSeller: (sellerId: string) => number;
   getSellerFinancials: (sellerId: string) => SellerFinancialSummary;
@@ -285,7 +344,36 @@ export interface StoreContextValue {
   submitReview: (
     productId: string,
     rating: number,
-    comment: string
+    comment: string,
+    photos?: string[]
+  ) => Promise<void>;
+  reportReview: (
+    reviewId: string,
+    reason: ReviewReportReason,
+    details?: string
+  ) => Promise<void>;
+  moderateReviewAdmin: (
+    reviewId: string,
+    moderationStatus: ReviewModerationStatus,
+    note?: string
+  ) => Promise<void>;
+  resolveReviewReportAdmin: (
+    reportId: string,
+    status: 'reviewed' | 'dismissed',
+    adminNote?: string
+  ) => Promise<void>;
+  logSecurityEvent: (payload: {
+    eventType: SecurityEventType;
+    severity: SecuritySeverity;
+    summary: string;
+    targetType?: string;
+    targetId?: string;
+    metadataSummary?: string;
+  }) => Promise<void>;
+  resolveSecurityEventAdmin: (
+    eventId: string,
+    status: SecurityEvent['status'],
+    resolutionNote?: string
   ) => Promise<void>;
   submitInquiry: (
     data: Omit<Inquiry, 'id' | 'createdAt'>
@@ -353,7 +441,8 @@ export interface StoreContextValue {
   deleteOrderAdmin: (orderId: string) => Promise<void>;
   updateSellerAdmin: (
     sellerId: string,
-    updates: Partial<Seller>
+    updates: Partial<Seller>,
+    options?: { verificationNote?: string }
   ) => Promise<void>;
   deleteSellerAdmin: (sellerId: string) => Promise<void>;
   recordSellerPayoutAdmin: (payload: {
@@ -502,6 +591,40 @@ export interface StoreContextValue {
   updateManufacturingCategoriesAdmin: (
     categories: CustomManufacturingCategory[]
   ) => Promise<void>;
+  ensureLoyaltyAccount: () => Promise<LoyaltyAccount | null>;
+  validateCouponCode: (
+    code: string,
+    options?: { isWholesale?: boolean; shippingCountry?: string }
+  ) => Promise<{
+    valid: boolean;
+    coupon?: Coupon;
+    discountUsd: number;
+    freeShippingApplied: boolean;
+    reason?: string;
+    discountLabel?: string;
+  }>;
+  validateReferralCode: (
+    code: string
+  ) => Promise<{ valid: boolean; referrerUid?: string; reason?: string }>;
+  buyAgainFromOrder: (order: Order) => { addedCount: number; skippedNames: string[] };
+  saveCouponAdmin: (
+    coupon: Omit<Coupon, 'createdAt' | 'updatedAt' | 'usageCount'> & { usageCount?: number }
+  ) => Promise<void>;
+  deleteCouponAdmin: (couponId: string) => Promise<void>;
+  savePromotionAdmin: (
+    promo: Omit<PromotionCampaign, 'createdAt' | 'updatedAt'>
+  ) => Promise<void>;
+  deletePromotionAdmin: (promoId: string) => Promise<void>;
+  approveOrRejectReferralAdmin: (
+    referralId: string,
+    decision: 'approved' | 'rejected',
+    reason?: string
+  ) => Promise<void>;
+  updateAbandonedCartAdmin: (
+    uid: string,
+    recoveryStatus: AbandonedCart['recoveryStatus'],
+    note?: string
+  ) => Promise<void>;
 }
 
 const StoreContext = createContext<StoreContextValue | undefined>(undefined);
@@ -522,6 +645,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [supportConversations, setSupportConversations] = useState<SupportConversation[]>([]);
   const [analyticsEvents, setAnalyticsEvents] = useState<AnalyticsEvent[]>([]);
   const [reviews, setReviews] = useState<Review[]>([]);
+  const [reviewReports, setReviewReports] = useState<ReviewReport[]>([]);
+  const [securityEvents, setSecurityEvents] = useState<SecurityEvent[]>([]);
+  const [coupons, setCoupons] = useState<Coupon[]>([]);
+  const [couponRedemptions, setCouponRedemptions] = useState<CouponRedemption[]>([]);
+  const [loyaltyAccount, setLoyaltyAccount] = useState<LoyaltyAccount | null>(null);
+  const [loyaltyAccounts, setLoyaltyAccounts] = useState<LoyaltyAccount[]>([]);
+  const [pointTransactions, setPointTransactions] = useState<PointTransaction[]>([]);
+  const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
+  const [promotions, setPromotions] = useState<PromotionCampaign[]>([]);
+  const [abandonedCarts, setAbandonedCarts] = useState<AbandonedCart[]>([]);
   const [manufacturingRequests, setManufacturingRequests] = useState<ManufacturingRequest[]>([]);
   const [qualityInspections, setQualityInspections] = useState<QualityInspection[]>([]);
   const [settings, setSettings] = useState<MarketplaceSettings>(DEFAULT_MARKETPLACE_SETTINGS);
@@ -690,6 +823,26 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               data.customManufacturingCategories.length > 0
                 ? data.customManufacturingCategories
                 : DEFAULT_MARKETPLACE_SETTINGS.customManufacturingCategories,
+            trustPages: {
+              ...DEFAULT_TRUST_PAGES,
+              ...(data.trustPages || {}),
+            },
+            loyaltyConfig: {
+              ...DEFAULT_LOYALTY_CONFIG,
+              ...(data.loyaltyConfig || {}),
+              tiers:
+                Array.isArray(data.loyaltyConfig?.tiers) && data.loyaltyConfig.tiers.length > 0
+                  ? data.loyaltyConfig.tiers
+                  : DEFAULT_LOYALTY_CONFIG.tiers,
+            },
+            referralConfig: {
+              ...DEFAULT_REFERRAL_CONFIG,
+              ...(data.referralConfig || {}),
+            },
+            firstOrderOffer: {
+              ...DEFAULT_FIRST_ORDER_OFFER,
+              ...(data.firstOrderOffer || {}),
+            },
           });
         }
       },
@@ -708,12 +861,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     );
 
+    const unsubPromos = onSnapshot(
+      collection(db, 'promotions'),
+      (snap) => {
+        const list = snap.docs.map((d) => ({ ...d.data(), id: d.id } as PromotionCampaign));
+        list.sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''));
+        setPromotions(list);
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'promotions', true);
+      }
+    );
+
     return () => {
       unsubProducts();
       unsubSellers();
       unsubReviews();
       unsubSettings();
       unsubQc();
+      unsubPromos();
     };
   }, []);
 
@@ -729,6 +895,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setSupportConversations([]);
       setAnalyticsEvents([]);
       setManufacturingRequests([]);
+      setReviewReports([]);
+      setSecurityEvents([]);
+      setCoupons([]);
+      setCouponRedemptions([]);
+      setLoyaltyAccount(null);
+      setLoyaltyAccounts([]);
+      setPointTransactions([]);
+      setReferrals([]);
+      setAbandonedCarts([]);
       return;
     }
 
@@ -818,6 +993,88 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             );
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'manufacturingRequests', true)
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'reviewReports'), orderBy('createdAt', 'desc'), limit(200)),
+          (snap) => {
+            setReviewReports(snap.docs.map((d) => ({ ...d.data(), id: d.id } as ReviewReport)));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'reviewReports', true)
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'securityEvents'), orderBy('createdAt', 'desc'), limit(300)),
+          (snap) => {
+            setSecurityEvents(snap.docs.map((d) => ({ ...d.data(), id: d.id } as SecurityEvent)));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'securityEvents', true)
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'coupons'),
+          (snap) => {
+            const list = snap.docs.map((d) => ({ ...d.data(), id: d.id } as Coupon));
+            list.sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''));
+            setCoupons(list);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'coupons', true)
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'couponRedemptions'), orderBy('createdAt', 'desc'), limit(500)),
+          (snap) => {
+            setCouponRedemptions(
+              snap.docs.map((d) => ({ ...d.data(), id: d.id } as CouponRedemption))
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'couponRedemptions', true)
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'loyaltyAccounts'),
+          (snap) => {
+            setLoyaltyAccounts(
+              snap.docs.map((d) => ({ ...d.data(), uid: d.id } as LoyaltyAccount))
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'loyaltyAccounts', true)
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'pointTransactions'), orderBy('createdAt', 'desc'), limit(500)),
+          (snap) => {
+            setPointTransactions(
+              snap.docs.map((d) => ({ ...d.data(), id: d.id } as PointTransaction))
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'pointTransactions', true)
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'referrals'), orderBy('createdAt', 'desc'), limit(300)),
+          (snap) => {
+            setReferrals(snap.docs.map((d) => ({ ...d.data(), id: d.id } as ReferralRecord)));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'referrals', true)
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'abandonedCarts'),
+          (snap) => {
+            const list = snap.docs.map((d) => ({ ...d.data(), uid: d.id } as AbandonedCart));
+            list.sort((a, b) => Date.parse(b.updatedAt || '') - Date.parse(a.updatedAt || ''));
+            setAbandonedCarts(list);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'abandonedCarts', true)
         )
       );
     } else {
@@ -949,12 +1206,125 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             handleFirestoreError(err, OperationType.LIST, 'manufacturingRequests/seller', true)
         )
       );
+      // Customer's own loyalty wallet, redemptions, point ledger, and scoped referrals
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'loyaltyAccounts', user.uid),
+          (snap) => {
+            setLoyaltyAccount(snap.exists() ? (snap.data() as LoyaltyAccount) : null);
+          },
+          (err) => handleFirestoreError(err, OperationType.GET, `loyaltyAccounts/${user.uid}`, true)
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'pointTransactions'), where('customerUid', '==', user.uid)),
+          (snap) => {
+            const list = snap.docs.map((d) => ({ ...d.data(), id: d.id } as PointTransaction));
+            list.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+            setPointTransactions(list);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'pointTransactions/uid', true)
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'couponRedemptions'), where('customerUid', '==', user.uid)),
+          (snap) => {
+            setCouponRedemptions(
+              snap.docs.map((d) => ({ ...d.data(), id: d.id } as CouponRedemption))
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'couponRedemptions/uid', true)
+        )
+      );
+      const refBuckets: { asReferrer: ReferralRecord[]; asReferred: ReferralRecord[] } = {
+        asReferrer: [],
+        asReferred: [],
+      };
+      const syncRefs = () => {
+        const merged = new Map<string, ReferralRecord>();
+        [...refBuckets.asReferrer, ...refBuckets.asReferred].forEach((r) => merged.set(r.id, r));
+        setReferrals(
+          Array.from(merged.values()).sort(
+            (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
+          )
+        );
+      };
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'referrals'), where('referrerUid', '==', user.uid)),
+          (snap) => {
+            refBuckets.asReferrer = snap.docs.map(
+              (d) => ({ ...d.data(), id: d.id } as ReferralRecord)
+            );
+            syncRefs();
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'referrals/referrer', true)
+        )
+      );
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'referrals'), where('referredUid', '==', user.uid)),
+          (snap) => {
+            refBuckets.asReferred = snap.docs.map(
+              (d) => ({ ...d.data(), id: d.id } as ReferralRecord)
+            );
+            syncRefs();
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'referrals/referred', true)
+        )
+      );
     }
 
     return () => {
       unsubs.forEach((u) => u());
     };
   }, [authReady, user, isAdmin]);
+
+  // Also subscribe to admin user's own loyalty account if they browse My Account
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified || !isAdmin) return;
+    const unsub = onSnapshot(
+      doc(db, 'loyaltyAccounts', user.uid),
+      (snap) => {
+        setLoyaltyAccount(snap.exists() ? (snap.data() as LoyaltyAccount) : null);
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, `loyaltyAccounts/${user.uid}`, true)
+    );
+    return () => unsub();
+  }, [authReady, user, isAdmin]);
+
+  // Sync signed-in buyer's cart to /abandonedCarts/{uid} for cart recovery & cross-device clarity
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified || cart.length === 0) return;
+    const timer = window.setTimeout(() => {
+      const subtotalUsd = Number(
+        cart
+          .reduce((acc, item) => {
+            const eff =
+              typeof item.salePrice === 'number' && item.salePrice > 0 && item.salePrice < item.price
+                ? item.salePrice
+                : item.price;
+            return acc + eff * item.quantity;
+          }, 0)
+          .toFixed(2)
+      );
+      const draft: AbandonedCart = {
+        uid: user.uid,
+        customerEmail: (user.email || '').slice(0, 160),
+        customerName: (user.displayName || user.email?.split('@')[0] || 'Customer').slice(0, 120),
+        items: cart.slice(0, 25),
+        subtotalUsd,
+        recoveryStatus: 'active_draft',
+        updatedAt: new Date().toISOString(),
+      };
+      setDoc(doc(db, 'abandonedCarts', user.uid), draft, { merge: true }).catch(() => {
+        // Non-blocking cart recovery sync
+      });
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [authReady, user, cart]);
 
   // Merged catalog & sellers (cloud documents override seeded baselines)
   const products = useMemo(() => {
@@ -1242,10 +1612,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       if (!rawQuery) return pool;
 
-      const tokens = rawQuery
+      const normalizedTokens = rawQuery
         .replace(/t[\s-_]*shirt(s)?/g, 'tshirt')
         .split(/[\s,]+/)
         .filter(Boolean);
+      const expandedTerms = expandSearchTokens(rawQuery);
 
       return pool.filter((p) => {
         const sellerMeta = sellers.find((s) => s.id === p.sellerId);
@@ -1264,6 +1635,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           p.specifications || '',
           p.customizationOptions || '',
           p.sellerName || '',
+          p.manufacturerBrand || '',
+          p.seoImageAlt || '',
           sellerMeta?.shopName || '',
           sellerMeta?.businessType || '',
           sellerMeta?.country || '',
@@ -1271,53 +1644,67 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           wholesaleHint,
           p.sku || '',
           ...(p.tags || []),
+          ...(p.seoKeywords || []),
         ]
           .join(' ')
           .toLowerCase()
           .replace(/t[\s-_]*shirt(s)?/g, 'tshirt');
 
-        return tokens.every((tok) => {
-          if (tok === 'jacket' || tok === 'jackets' || tok === 'puffer' || tok === 'coat') {
-            return (
-              p.category === 'jackets' ||
-              haystack.includes('jacket') ||
-              haystack.includes('bomber') ||
-              haystack.includes('leather') ||
-              haystack.includes('puffer')
-            );
-          }
-          if (tok === 'hoodie' || tok === 'hoodies') {
-            return p.category === 'hoodies' || haystack.includes('hoodie');
-          }
-          if (tok === 'tshirt' || tok === 'tshirts' || tok === 'shirt' || tok === 'tee' || tok === 'polo') {
-            return p.category === 'tshirts' || haystack.includes('tshirt') || haystack.includes('shirt') || haystack.includes('polo');
-          }
-          if (tok === 'tracksuit' || tok === 'tracksuits') {
-            return p.category === 'tracksuits' || haystack.includes('tracksuit');
-          }
-          if (tok === 'shoe' || tok === 'shoes' || tok === 'sneaker' || tok === 'sneakers' || tok === 'boot' || tok === 'boots') {
-            return p.category === 'footwear' || haystack.includes('sneaker') || haystack.includes('boot');
-          }
-          if (tok === 'sweater' || tok === 'sweaters' || tok === 'wool' || tok === 'knitwear' || tok === 'blazer') {
-            return p.category === 'knitwear' || haystack.includes(tok);
-          }
-          if (tok === 'bag' || tok === 'bags' || tok === 'backpack' || tok === 'backpacks') {
-            return p.category === 'bags' || haystack.includes('backpack');
-          }
-          if (tok === 'jogger' || tok === 'joggers' || tok === 'yoga' || tok === 'leggings' || tok === 'tank' || tok === 'bra') {
-            return p.category === 'activewear' || haystack.includes(tok);
-          }
-          if (tok === 'football') {
-            return p.category === 'football' || haystack.includes('football');
-          }
-          if (tok === 'cap' || tok === 'caps') {
-            return p.category === 'caps' || haystack.includes('cap');
-          }
-          return haystack.includes(tok);
+        const directMatch = normalizedTokens.every((tok) => haystack.includes(tok));
+        if (directMatch) return true;
+
+        // Check synonym group expansion for each user query token
+        return normalizedTokens.every((tok) => {
+          if (haystack.includes(tok)) return true;
+          const relatedSynonyms = expandSearchTokens(tok);
+          return (
+            relatedSynonyms.some((syn) => haystack.includes(syn) || p.category.toLowerCase().includes(syn)) ||
+            expandedTerms.some((syn) => syn === tok && haystack.includes(syn))
+          );
         });
       });
     },
     [products, sellers]
+  );
+
+  const fetchProductsPage = useCallback(
+    async (options?: {
+      pageSize?: number;
+      cursor?: QueryDocumentSnapshot<DocumentData> | null;
+      category?: string;
+    }): Promise<{
+      items: Product[];
+      lastDoc: QueryDocumentSnapshot<DocumentData> | null;
+      hasMore: boolean;
+    }> => {
+      const pageSize = Math.min(60, Math.max(4, options?.pageSize || 24));
+      try {
+        const constraints = [
+          ...(options?.category && options.category !== 'all'
+            ? [where('category', '==', normalizeCategorySlug(options.category))]
+            : []),
+          where('status', '==', 'active'),
+          orderBy('createdAt', 'desc'),
+          ...(options?.cursor ? [startAfter(options.cursor)] : []),
+          limit(pageSize + 1),
+        ];
+        const snap = await getDocs(query(collection(db, 'products'), ...constraints));
+        const hasMore = snap.docs.length > pageSize;
+        const sliceDocs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+        const items = sliceDocs
+          .map((d) => ({ ...d.data(), id: d.id } as Product))
+          .filter((p) => isProductPubliclyVisible(p, sellers));
+        return {
+          items,
+          lastDoc: sliceDocs.length > 0 ? sliceDocs[sliceDocs.length - 1] : null,
+          hasMore,
+        };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, 'products/page', true);
+        return { items: [], lastDoc: null, hasMore: false };
+      }
+    },
+    [sellers]
   );
 
   const getCommissionRateForSeller = useCallback(
@@ -1333,6 +1720,296 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return summarizeSellerFinancials(sellerId, sellerOrders, sellerPayouts);
     },
     [sellerOrders, sellerPayouts]
+  );
+
+  const logSecurityEvent = useCallback(
+    async (payload: {
+      eventType: SecurityEventType;
+      severity: SecuritySeverity;
+      summary: string;
+      targetType?: string;
+      targetId?: string;
+      metadataSummary?: string;
+    }) => {
+      const id = createClientUuid('sec');
+      const evt: SecurityEvent = {
+        id,
+        eventType: payload.eventType,
+        severity: payload.severity,
+        summary: payload.summary.trim().slice(0, 300),
+        ...(user?.uid ? { actorUid: user.uid } : {}),
+        ...(user?.email ? { actorEmail: user.email.slice(0, 160) } : {}),
+        ...(payload.targetType ? { targetType: payload.targetType.slice(0, 64) } : {}),
+        ...(payload.targetId ? { targetId: payload.targetId.slice(0, 128) } : {}),
+        ...(payload.metadataSummary
+          ? { metadataSummary: payload.metadataSummary.slice(0, 400) }
+          : {}),
+        status: 'open',
+        createdAt: new Date().toISOString(),
+      };
+      try {
+        await setDoc(doc(db, 'securityEvents', id), evt);
+      } catch {
+        // Non-blocking security logging
+      }
+    },
+    [user]
+  );
+
+  const resolveSecurityEventAdmin = useCallback(
+    async (
+      eventId: string,
+      status: SecurityEvent['status'],
+      resolutionNote?: string
+    ) => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const cleanId = sanitizeId(eventId);
+      const now = new Date().toISOString();
+      try {
+        await updateDoc(doc(db, 'securityEvents', cleanId), {
+          status,
+          resolvedBy: (user?.email || 'ukusa2439@gmail.com').slice(0, 160),
+          resolvedAt: now,
+          ...(resolutionNote?.trim()
+            ? { resolutionNote: resolutionNote.trim().slice(0, 500) }
+            : {}),
+        });
+        await setDoc(doc(db, 'adminAuditLogs', createClientUuid('log')), {
+          id: createClientUuid('log'),
+          action: `security_event_${status}`,
+          targetType: 'security',
+          targetId: cleanId,
+          targetLabel: cleanId,
+          details: resolutionNote || `Security event marked ${status}`,
+          actorUid: user?.uid || 'admin',
+          actorEmail: (user?.email || 'ukusa2439@gmail.com').slice(0, 160),
+          createdAt: now,
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `securityEvents/${cleanId}`);
+      }
+    },
+    [isAdmin, user]
+  );
+
+  const ensureLoyaltyAccount = useCallback(async (): Promise<LoyaltyAccount | null> => {
+    if (!user || !user.emailVerified) return null;
+    if (loyaltyAccount) return loyaltyAccount;
+    const now = new Date().toISOString();
+    const referralCode = generateCustomerReferralCode(
+      user.uid,
+      user.displayName || user.email?.split('@')[0]
+    );
+    const fresh: LoyaltyAccount = {
+      uid: user.uid,
+      customerEmail: (user.email || '').trim().toLowerCase().slice(0, 160),
+      customerName: (user.displayName || user.email?.split('@')[0] || 'Customer').slice(0, 120),
+      tier: 'New Customer',
+      availablePoints: 0,
+      lifetimePointsEarned: 0,
+      lifetimePointsRedeemed: 0,
+      lifetimePointsExpired: 0,
+      confirmedOrdersCount: 0,
+      totalQualifyingSpend: 0,
+      referralCode,
+      updatedAt: now,
+    };
+    try {
+      const existing = await getDoc(doc(db, 'loyaltyAccounts', user.uid));
+      if (existing.exists()) {
+        return existing.data() as LoyaltyAccount;
+      }
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'loyaltyAccounts', user.uid), fresh);
+      batch.set(doc(db, 'referralCodes', referralCode), {
+        code: referralCode,
+        referrerUid: user.uid,
+        active: true,
+        createdAt: now,
+      });
+      await batch.commit();
+      setLoyaltyAccount(fresh);
+      return fresh;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `loyaltyAccounts/${user.uid}`, true);
+      return null;
+    }
+  }, [user, loyaltyAccount]);
+
+  const validateCouponCode = useCallback(
+    async (
+      rawCode: string,
+      options?: { isWholesale?: boolean; shippingCountry?: string }
+    ) => {
+      const code = normalizeCouponCode(rawCode);
+      if (!code) {
+        return {
+          valid: false,
+          discountUsd: 0,
+          freeShippingApplied: false,
+          reason: 'Please enter a coupon code.',
+        };
+      }
+      const subtotalUsd = Number(cartSubtotal.toFixed(2));
+      const shippingUsd = calculateShippingFeeForCountry(
+        options?.shippingCountry,
+        subtotalUsd,
+        settings
+      );
+
+      // Prefer exact Firestore coupon doc lookup
+      let couponDoc: Coupon | null = null;
+      try {
+        const snap = await getDoc(doc(db, 'coupons', code));
+        if (snap.exists()) {
+          couponDoc = { ...snap.data(), id: snap.id } as Coupon;
+        }
+      } catch {
+        // Fallback to API below
+      }
+
+      if (couponDoc) {
+        const evalRes = evaluateCouponRules({
+          coupon: couponDoc,
+          items: cart,
+          subtotalUsd,
+          shippingFeeUsd: shippingUsd,
+          customerUid: user?.emailVerified ? user.uid : undefined,
+          customerEmail: user?.email || undefined,
+          customerOrders: orders,
+          customerRedemptions: couponRedemptions,
+          isWholesaleOrder: options?.isWholesale,
+        });
+        if (!evalRes.valid) {
+          return {
+            valid: false,
+            discountUsd: 0,
+            freeShippingApplied: false,
+            reason: evalRes.reason,
+          };
+        }
+        return {
+          valid: true,
+          coupon: couponDoc,
+          discountUsd: evalRes.discountUsd,
+          freeShippingApplied: evalRes.freeShippingApplied,
+          discountLabel: evalRes.discountLabel,
+        };
+      }
+
+      // Secondary check via backend /api/coupons/validate
+      try {
+        const res = await fetch('/api/coupons/validate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            code,
+            subtotalUsd,
+            shippingFeeUsd: shippingUsd,
+            items: cart.map((i) => ({
+              productId: i.productId,
+              category: i.category,
+              quantity: i.quantity,
+              unitPrice:
+                typeof i.salePrice === 'number' && i.salePrice > 0 && i.salePrice < i.price
+                  ? i.salePrice
+                  : i.price,
+            })),
+            isWholesaleOrder: Boolean(options?.isWholesale),
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          valid?: boolean;
+          discountUsd?: number;
+          freeShippingApplied?: boolean;
+          reason?: string;
+          discountLabel?: string;
+        };
+        if (res.ok && data.valid) {
+          return {
+            valid: true,
+            discountUsd: Number(data.discountUsd || 0),
+            freeShippingApplied: Boolean(data.freeShippingApplied),
+            discountLabel: data.discountLabel,
+          };
+        }
+        return {
+          valid: false,
+          discountUsd: 0,
+          freeShippingApplied: false,
+          reason: data.reason || `Coupon "${code}" is invalid or expired.`,
+        };
+      } catch {
+        return {
+          valid: false,
+          discountUsd: 0,
+          freeShippingApplied: false,
+          reason: `Coupon "${code}" could not be found.`,
+        };
+      }
+    },
+    [cart, cartSubtotal, settings, user, orders, couponRedemptions]
+  );
+
+  const validateReferralCode = useCallback(
+    async (
+      rawCode: string
+    ): Promise<{ valid: boolean; referrerUid?: string; reason?: string }> => {
+      const refCfg = settings.referralConfig || DEFAULT_REFERRAL_CONFIG;
+      if (!refCfg.enabled) {
+        return { valid: false, reason: 'Referral program is currently disabled.' };
+      }
+      const code = (rawCode || '').trim().toUpperCase().slice(0, 32);
+      if (!code || code.length < 4) {
+        return { valid: false, reason: 'Enter a valid referral code.' };
+      }
+      if (!user || !user.emailVerified) {
+        return { valid: false, reason: 'Please sign in with Google to apply a referral code.' };
+      }
+      if (orders.some((o) => o.orderStatus !== 'Cancelled' && o.customerUid === user.uid)) {
+        return { valid: false, reason: 'Referral codes apply only to a customer’s first order.' };
+      }
+      if (referrals.some((r) => r.referredUid === user.uid)) {
+        return { valid: false, reason: 'A referral code has already been applied to your account.' };
+      }
+
+      try {
+        const snap = await getDoc(doc(db, 'referralCodes', code));
+        if (!snap.exists()) {
+          return { valid: false, reason: 'Referral code not found.' };
+        }
+        const data = snap.data() as { code: string; referrerUid: string; active: boolean };
+        if (!data.active) {
+          return { valid: false, reason: 'This referral code is inactive.' };
+        }
+        if (data.referrerUid === user.uid) {
+          return { valid: false, reason: 'Self-referrals are not permitted.' };
+        }
+        return { valid: true, referrerUid: data.referrerUid };
+      } catch {
+        return { valid: false, reason: 'Unable to validate referral code right now.' };
+      }
+    },
+    [settings.referralConfig, user, orders, referrals]
+  );
+
+  const buyAgainFromOrder = useCallback(
+    (order: Order): { addedCount: number; skippedNames: string[] } => {
+      let addedCount = 0;
+      const skippedNames: string[] = [];
+      for (const item of order.items || []) {
+        const currentProduct = products.find((p) => p.id === item.productId);
+        if (!currentProduct || !isProductPubliclyVisible(currentProduct, sellers) || currentProduct.stock <= 0) {
+          skippedNames.push(item.name);
+          continue;
+        }
+        const safeQty = Math.min(currentProduct.stock, Math.max(1, item.quantity || 1));
+        addToCart(currentProduct, safeQty, item.selectedSize, item.selectedColor);
+        addedCount++;
+      }
+      return { addedCount, skippedNames };
+    },
+    [products, sellers, addToCart]
   );
 
   const placeOrder = useCallback(
@@ -1352,12 +2029,75 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       }
 
-      // Server-side authoritative validation of unit prices, country shipping, and stock
       let validatedPriceMap = new Map<string, number>();
       let subtotal = Number(cartSubtotal.toFixed(2));
       let shipping = calculateShippingFeeForCountry(input.country, subtotal, settings);
+      let couponCodeApplied = '';
+      let couponDiscount = 0;
+      let pointsRedeemed = 0;
+      let pointsDiscount = 0;
       let discount = 0;
-      let total = Number((subtotal + shipping - discount).toFixed(2));
+      let total = Number((subtotal + shipping).toFixed(2));
+
+      // Local verification of optional coupon & loyalty points before server check
+      const loyaltyCfg = settings.loyaltyConfig || DEFAULT_LOYALTY_CONFIG;
+      let appliedCouponObj: Coupon | undefined;
+      if (input.couponCode?.trim()) {
+        const couponCheck = await validateCouponCode(input.couponCode, {
+          shippingCountry: input.country,
+        });
+        if (!couponCheck.valid) {
+          throw new Error(couponCheck.reason || 'Invalid coupon code.');
+        }
+        couponCodeApplied = couponCheck.coupon?.code || normalizeCouponCode(input.couponCode);
+        appliedCouponObj = couponCheck.coupon;
+        couponDiscount = couponCheck.discountUsd;
+        if (couponCheck.freeShippingApplied) {
+          shipping = 0;
+        }
+      }
+
+      if (input.pointsToRedeem && input.pointsToRedeem > 0) {
+        if (!user || !user.emailVerified) {
+          throw new Error('Please sign in with Google to redeem loyalty points.');
+        }
+        if (!loyaltyCfg.enabled) {
+          throw new Error('Loyalty point redemption is currently disabled.');
+        }
+        if (
+          couponCodeApplied &&
+          !loyaltyCfg.allowCouponAndPointsStacking &&
+          !appliedCouponObj?.stackableWithPoints
+        ) {
+          throw new Error('Reward points cannot be combined with this coupon code.');
+        }
+        const avail = loyaltyAccount?.availablePoints || 0;
+        const cap = calculateMaxRedeemablePoints(
+          avail,
+          Math.max(0, subtotal - couponDiscount),
+          loyaltyCfg
+        );
+        if (input.pointsToRedeem < (loyaltyCfg.minPointsToRedeem || 50)) {
+          throw new Error(`Minimum ${loyaltyCfg.minPointsToRedeem || 50} points required to redeem.`);
+        }
+        pointsRedeemed = Math.min(Math.floor(input.pointsToRedeem), cap.maxPoints);
+        pointsDiscount = Number((pointsRedeemed * (loyaltyCfg.usdValuePerPoint || 0.05)).toFixed(2));
+      }
+
+      // Check optional referral code
+      let validReferrerUid: string | undefined;
+      let cleanReferralUsed = '';
+      if (input.referralCode?.trim()) {
+        const refCheck = await validateReferralCode(input.referralCode);
+        if (!refCheck.valid) {
+          throw new Error(refCheck.reason || 'Referral code is not eligible.');
+        }
+        validReferrerUid = refCheck.referrerUid;
+        cleanReferralUsed = input.referralCode.trim().toUpperCase().slice(0, 32);
+      }
+
+      discount = Number((couponDiscount + pointsDiscount).toFixed(2));
+      total = Number(Math.max(0, subtotal + shipping - discount).toFixed(2));
 
       try {
         const validateRes = await fetch('/api/orders/validate', {
@@ -1365,9 +2105,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             country: input.country.trim(),
+            couponCode: couponCodeApplied || undefined,
+            pointsDiscountUsd: pointsDiscount,
             items: cart.map((i) => ({
               productId: i.productId,
               name: i.name,
+              category: i.category,
               quantity: i.quantity,
               unitPrice:
                 typeof i.salePrice === 'number' && i.salePrice > 0 && i.salePrice < i.price
@@ -1409,15 +2152,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       }
 
-      const orderId = createClientUuid('ord');
-      const orderNumber = `WLM-${Date.now().toString(36).toUpperCase().slice(-5)}${Math.random()
-        .toString(36)
-        .toUpperCase()
-        .slice(2, 5)}`;
-      const now = new Date().toISOString();
-      const verifiedUid = user && user.emailVerified ? user.uid : '';
-      const paymentMethod: PaymentMethodType = input.paymentMethod || 'payoneer_link';
-
       const itemsPayload = cart.map((item) => {
         const localUnit =
           typeof item.salePrice === 'number' && item.salePrice > 0 && item.salePrice < item.price
@@ -1438,13 +2172,84 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         };
       });
 
+      // Prompt 9: Fraud, contact integrity & duplicate order submission guard
+      const risk = assessCheckoutOrderRisk({
+        customerName: input.customerName,
+        customerEmail: input.customerEmail,
+        customerPhone: input.customerPhone,
+        address: input.address,
+        city: input.city,
+        country: input.country,
+        items: itemsPayload,
+        subtotal,
+        shippingCost: shipping,
+        discount,
+        total,
+        existingOrders: orders,
+      });
+
+      if (!risk.validContact) {
+        void logSecurityEvent({
+          eventType: 'suspicious_order',
+          severity: 'medium',
+          summary: `Checkout blocked due to invalid contact format: ${risk.summary}`,
+          targetType: 'checkout',
+          metadataSummary: input.customerEmail,
+        });
+        throw new Error(risk.contactError || 'Please check your shipping contact information.');
+      }
+
+      if (risk.duplicateDetected) {
+        void logSecurityEvent({
+          eventType: 'duplicate_order',
+          severity: 'medium',
+          summary: `Blocked rapid duplicate checkout attempt for ${input.customerEmail}`,
+          targetType: 'checkout',
+          metadataSummary: risk.summary,
+        });
+        throw new Error(
+          'A matching order from your email was just placed within the last 2 minutes. Please check My Account or Order Tracking instead of submitting twice.'
+        );
+      }
+
+      if (risk.flaggedForReview) {
+        void logSecurityEvent({
+          eventType: 'suspicious_order',
+          severity: risk.score >= 45 ? 'high' : 'low',
+          summary: `Order flagged for Admin review (Score ${risk.score}): ${risk.summary}`,
+          targetType: 'checkout',
+          metadataSummary: `Subtotal $${subtotal.toFixed(2)} / Total $${total.toFixed(2)}`,
+        });
+      }
+
+      const orderId = createClientUuid('ord');
+      const orderNumber = `WLM-${Date.now().toString(36).toUpperCase().slice(-5)}${Math.random()
+        .toString(36)
+        .toUpperCase()
+        .slice(2, 5)}`;
+      const now = new Date().toISOString();
+      const verifiedUid = user && user.emailVerified ? user.uid : '';
+      const paymentMethod: PaymentMethodType = input.paymentMethod || 'payoneer_link';
+
+      const discountNotes: string[] = [];
+      if (couponCodeApplied) {
+        discountNotes.push(
+          `Coupon ${couponCodeApplied}${couponDiscount > 0 ? ` (-$${couponDiscount.toFixed(2)})` : ' (Free Shipping)'}`
+        );
+      }
+      if (pointsRedeemed > 0 && pointsDiscount > 0) {
+        discountNotes.push(`${pointsRedeemed} loyalty points (-$${pointsDiscount.toFixed(2)})`);
+      }
+
       const initialHistory: OrderStatusHistoryEntry[] = [
         {
           orderStatus: 'New Order',
           paymentStatus: 'Awaiting Payment',
           changedByUid: verifiedUid || 'guest',
           changedByEmail: input.customerEmail.trim().slice(0, 160),
-          note: `Order placed via checkout (${paymentMethod.replace('_', ' ')})`,
+          note: `Order placed via checkout (${paymentMethod.replace('_', ' ')})${
+            discountNotes.length ? ` · Discounts: ${discountNotes.join(', ')}` : ''
+          }`,
           changedAt: now,
         },
       ];
@@ -1463,6 +2268,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         items: itemsPayload,
         subtotal,
         discount,
+        ...(couponCodeApplied ? { couponCode: couponCodeApplied, couponDiscount } : {}),
+        ...(pointsRedeemed > 0 ? { pointsRedeemed, pointsDiscount } : {}),
+        ...(cleanReferralUsed ? { referralCodeUsed: cleanReferralUsed } : {}),
+        ...(discountNotes.length > 0 ? { discountDetails: discountNotes.join('; ').slice(0, 300) } : {}),
         shippingCost: shipping,
         total,
         currencyCode: 'USD',
@@ -1470,6 +2279,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         paymentStatus: 'Awaiting Payment',
         paymentMethod,
         statusHistory: initialHistory,
+        ...(risk.flaggedForReview
+          ? {
+              fraudFlags: risk.flags,
+              fraudScore: risk.score,
+              flaggedForReview: true,
+            }
+          : {}),
         createdAt: now,
         updatedAt: now,
       };
@@ -1548,6 +2364,85 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           batch.set(doc(db, 'sellerOrders', splitId), sellerOrderDoc);
         });
 
+        // Record signed-in coupon redemption, redeemed loyalty points, pending referral, & cart recovery
+        if (verifiedUid && couponCodeApplied) {
+          const redId = createClientUuid('red');
+          const redDoc: CouponRedemption = {
+            id: redId,
+            couponCode: couponCodeApplied,
+            customerUid: verifiedUid,
+            customerEmail: orderDoc.customerEmail,
+            orderId,
+            orderNumber,
+            discountAppliedUsd: couponDiscount,
+            createdAt: now,
+          };
+          batch.set(doc(db, 'couponRedemptions', redId), redDoc);
+          if (isAdmin && appliedCouponObj) {
+            batch.update(doc(db, 'coupons', appliedCouponObj.id), {
+              usageCount: (appliedCouponObj.usageCount || 0) + 1,
+              updatedAt: now,
+            });
+          }
+        }
+
+        if (verifiedUid && pointsRedeemed > 0 && loyaltyAccount) {
+          const txId = createClientUuid('pts');
+          const ptTx: PointTransaction = {
+            id: txId,
+            customerUid: verifiedUid,
+            type: 'redeemed',
+            points: -pointsRedeemed,
+            orderId,
+            orderNumber,
+            description: `Redeemed ${pointsRedeemed} points on order ${orderNumber} (-$${pointsDiscount.toFixed(2)} USD)`,
+            createdAt: now,
+          };
+          batch.set(doc(db, 'pointTransactions', txId), ptTx);
+          batch.update(doc(db, 'loyaltyAccounts', verifiedUid), {
+            availablePoints: Math.max(0, loyaltyAccount.availablePoints - pointsRedeemed),
+            lifetimePointsRedeemed: (loyaltyAccount.lifetimePointsRedeemed || 0) + pointsRedeemed,
+            updatedAt: now,
+          });
+        }
+
+        if (verifiedUid && validReferrerUid && cleanReferralUsed) {
+          const refId = `ref_${sanitizeId(verifiedUid)}`.slice(0, 120);
+          const refDoc: ReferralRecord = {
+            id: refId,
+            referralCode: cleanReferralUsed,
+            referrerUid: validReferrerUid,
+            referrerEmail: '',
+            referredUid: verifiedUid,
+            referredEmail: orderDoc.customerEmail.toLowerCase(),
+            orderId,
+            orderNumber,
+            qualifyingSpendUsd: subtotal,
+            rewardPointsAwarded: (settings.referralConfig || DEFAULT_REFERRAL_CONFIG).referrerRewardPoints,
+            status: 'pending',
+            createdAt: now,
+            updatedAt: now,
+          };
+          batch.set(doc(db, 'referrals', refId), refDoc);
+        }
+
+        if (verifiedUid) {
+          batch.set(
+            doc(db, 'abandonedCarts', verifiedUid),
+            {
+              uid: verifiedUid,
+              customerEmail: orderDoc.customerEmail,
+              customerName: orderDoc.customerName,
+              items: [],
+              subtotalUsd: 0,
+              recoveryStatus: 'recovered',
+              lastRecoveryNote: `Converted to order ${orderNumber}`,
+              updatedAt: now,
+            },
+            { merge: true }
+          );
+        }
+
         await batch.commit();
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, `orders/${orderId}`);
@@ -1560,7 +2455,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       });
       return { order: orderDoc, whatsappShareUrl: notif.whatsappShareUrl };
     },
-    [cart, products, cartSubtotal, settings, user, getCommissionRateForSeller, clearCart, trackAnalyticsEvent]
+    [
+      cart,
+      products,
+      cartSubtotal,
+      settings,
+      user,
+      orders,
+      loyaltyAccount,
+      isAdmin,
+      validateCouponCode,
+      validateReferralCode,
+      logSecurityEvent,
+      getCommissionRateForSeller,
+      clearCart,
+      trackAnalyticsEvent,
+    ]
   );
 
   const trackOrderByNumberAndEmail = useCallback(
@@ -1616,24 +2526,54 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const submitReview = useCallback(
-    async (productId: string, rating: number, comment: string) => {
+    async (productId: string, rating: number, comment: string, photos?: string[]) => {
       if (!user || !user.emailVerified) {
         throw new Error('Please sign in with Google to submit a review.');
       }
-      const id = createClientUuid('rev');
-      const hasPurchased = orders.some(
-        (o) =>
-          o.customerUid === user.uid &&
-          o.items.some((i) => i.productId === productId)
+      const eligibleOrder = findEligibleOrderForProductReview(
+        productId,
+        user.uid,
+        user.email || undefined,
+        orders
       );
+      if (!eligibleOrder) {
+        void logSecurityEvent({
+          eventType: 'unauthorized_access',
+          severity: 'low',
+          summary: `Unverified buyer attempted review submission on product ${productId}`,
+          targetType: 'product',
+          targetId: productId,
+        });
+        throw new Error(
+          'Only customers with a verified order containing this product can submit a review.'
+        );
+      }
+      const cleanPid = sanitizeId(productId);
+      const id = `rev_${cleanPid}_${sanitizeId(user.uid)}`.slice(0, 120);
+      const existingReview = reviews.find(
+        (r) => r.id === id || (r.productId === cleanPid && r.authorUid === user.uid)
+      );
+      if (existingReview) {
+        throw new Error('You have already submitted a verified buyer review for this product.');
+      }
+
+      const safePhotos = (photos || [])
+        .map((u) => sanitizeSafeUrl(u, true))
+        .filter(Boolean)
+        .slice(0, 4);
+
       const review: Review = {
         id,
-        productId,
+        productId: cleanPid,
         authorUid: user.uid,
         authorName: (user.displayName || user.email?.split('@')[0] || 'Verified Buyer').slice(0, 80),
         rating: Math.min(5, Math.max(1, Math.round(rating))),
         comment: comment.trim().slice(0, 1000),
-        verifiedPurchase: hasPurchased,
+        orderId: eligibleOrder.id,
+        reviewKey: `${cleanPid}_${user.uid}`,
+        ...(safePhotos.length > 0 ? { photos: safePhotos } : {}),
+        verifiedPurchase: true,
+        moderationStatus: 'approved',
         createdAt: new Date().toISOString(),
       };
       try {
@@ -1642,7 +2582,98 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         handleFirestoreError(err, OperationType.CREATE, `reviews/${id}`);
       }
     },
-    [user, orders]
+    [user, orders, reviews, logSecurityEvent]
+  );
+
+  const reportReview = useCallback(
+    async (reviewId: string, reason: ReviewReportReason, details?: string) => {
+      const target = reviews.find((r) => r.id === reviewId);
+      if (!target) throw new Error('Review could not be found.');
+      const now = new Date().toISOString();
+      const id = createClientUuid('rep');
+      const reportDoc: ReviewReport = {
+        id,
+        reviewId: target.id,
+        productId: target.productId,
+        reviewAuthorName: target.authorName,
+        reviewCommentExcerpt: target.comment.slice(0, 160),
+        ...(user?.uid ? { reporterUid: user.uid } : {}),
+        ...(user?.email ? { reporterEmail: user.email.slice(0, 160) } : {}),
+        reason,
+        ...(details?.trim() ? { details: details.trim().slice(0, 600) } : {}),
+        status: 'open',
+        createdAt: now,
+        updatedAt: now,
+      };
+      try {
+        await setDoc(doc(db, 'reviewReports', id), reportDoc);
+        void logSecurityEvent({
+          eventType: 'review_reported',
+          severity: 'low',
+          summary: `Review ${target.id} reported (${reason}) on product ${target.productId}`,
+          targetType: 'review',
+          targetId: target.id,
+          metadataSummary: reportDoc.reviewCommentExcerpt,
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `reviewReports/${id}`);
+      }
+    },
+    [reviews, user, logSecurityEvent]
+  );
+
+  const moderateReviewAdmin = useCallback(
+    async (reviewId: string, moderationStatus: ReviewModerationStatus, note?: string) => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const cleanId = sanitizeId(reviewId);
+      const now = new Date().toISOString();
+      try {
+        await updateDoc(doc(db, 'reviews', cleanId), {
+          moderationStatus,
+          ...(note?.trim() ? { moderationNote: note.trim().slice(0, 400) } : {}),
+          moderatedAt: now,
+          moderatedBy: (user?.email || 'ukusa2439@gmail.com').slice(0, 160),
+        });
+        await setDoc(doc(db, 'adminAuditLogs', createClientUuid('log')), {
+          id: createClientUuid('log'),
+          action: `review_${moderationStatus}`,
+          targetType: 'review',
+          targetId: cleanId,
+          targetLabel: cleanId,
+          details: note || `Moderation status set to ${moderationStatus}`,
+          actorUid: user?.uid || 'admin',
+          actorEmail: (user?.email || 'ukusa2439@gmail.com').slice(0, 160),
+          createdAt: now,
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `reviews/${cleanId}`);
+      }
+    },
+    [isAdmin, user]
+  );
+
+  const resolveReviewReportAdmin = useCallback(
+    async (
+      reportId: string,
+      status: 'reviewed' | 'dismissed',
+      adminNote?: string
+    ) => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const cleanId = sanitizeId(reportId);
+      const now = new Date().toISOString();
+      try {
+        await updateDoc(doc(db, 'reviewReports', cleanId), {
+          status,
+          ...(adminNote?.trim() ? { adminNote: adminNote.trim().slice(0, 400) } : {}),
+          resolvedBy: (user?.email || 'ukusa2439@gmail.com').slice(0, 160),
+          resolvedAt: now,
+          updatedAt: now,
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `reviewReports/${cleanId}`);
+      }
+    },
+    [isAdmin, user]
   );
 
   const submitInquiry = useCallback(async (data: Omit<Inquiry, 'id' | 'createdAt'>) => {
@@ -1724,6 +2755,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ? sanitizeSafeUrl(payload.businessDocumentUrl, false)
         : '';
 
+      const initialVerificationEntry: SellerVerificationHistoryEntry = {
+        level: 'Information Submitted',
+        status: 'pending',
+        action: 'Seller registration submitted for Administrator vetting',
+        actorUid: user.uid,
+        actorEmail: (user.email || '').slice(0, 160),
+        changedAt: now,
+      };
+
       const publicDoc: Seller = {
         id: sellerId,
         ownerUid: user.uid,
@@ -1755,6 +2795,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           : {}),
         status: 'pending',
         tier: 'standard',
+        verificationLevel: 'Information Submitted',
+        verificationHistory: [initialVerificationEntry],
         isGoldSeller: false,
         rank: 50,
         totalSales: 0,
@@ -1810,7 +2852,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       privateUpdates?: Partial<SellerPrivate>
     ) => {
       const now = new Date().toISOString();
-      const safePublic: Partial<Seller> = { ...publicUpdates };
+      const { safeUpdates: safePublic, attemptedRestrictedFields } = sanitizeSellerSelfUpdate(publicUpdates);
+      if (attemptedRestrictedFields.length > 0 && !isAdmin) {
+        void logSecurityEvent({
+          eventType: 'unauthorized_seller_edit',
+          severity: 'high',
+          summary: `Blocked restricted seller self-update fields: ${attemptedRestrictedFields.join(', ')}`,
+          targetType: 'seller',
+          targetId: sellerId,
+        });
+      }
       if (typeof safePublic.websiteUrl === 'string') {
         safePublic.websiteUrl = safePublic.websiteUrl.trim()
           ? sanitizeSafeUrl(safePublic.websiteUrl, false).slice(0, 300)
@@ -1821,16 +2872,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ? sanitizeSafeUrl(safePublic.logoUrl, false).slice(0, 1000)
           : '';
       }
-      // Prevent self-escalation of restricted seller fields
-      delete safePublic.status;
-      delete safePublic.tier;
-      delete safePublic.isGoldSeller;
-      delete safePublic.customCommissionRate;
-      delete safePublic.allowCustomerEmailView;
-      delete safePublic.rank;
-      delete safePublic.manufacturerVerified;
-      delete safePublic.verifiedProductionCapacity;
-      delete safePublic.manufacturingCertifications;
 
       const safePrivate: Partial<SellerPrivate> | undefined = privateUpdates
         ? { ...privateUpdates }
@@ -1866,7 +2907,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         handleFirestoreError(err, OperationType.UPDATE, `sellers/${sellerId}`);
       }
     },
-    [user]
+    [user, isAdmin, logSecurityEvent]
   );
 
   const touchSellerLastActive = useCallback(async (sellerId: string) => {
@@ -1961,6 +3002,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ratingCount: existing?.ratingCount || payload.ratingCount || 0,
         seoTitle: (payload.seoTitle || '').slice(0, 160),
         seoDescription: (payload.seoDescription || '').slice(0, 320),
+        ...(Array.isArray(payload.seoKeywords) && payload.seoKeywords.length > 0
+          ? { seoKeywords: payload.seoKeywords.slice(0, 20) }
+          : {}),
+        ...(payload.seoImageAlt?.trim()
+          ? { seoImageAlt: payload.seoImageAlt.trim().slice(0, 240) }
+          : {}),
+        ...(payload.manufacturerBrand?.trim()
+          ? { manufacturerBrand: payload.manufacturerBrand.trim().slice(0, 120) }
+          : {}),
         tags: (payload.tags || []).slice(0, 20),
         createdAt: existing?.createdAt || now,
         updatedAt: now,
@@ -2177,6 +3227,46 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
         await batch.commit();
 
+        if (
+          targetOrder &&
+          (nextStatus === 'Cancelled' || nextStatus === 'Refunded') &&
+          targetOrder.customerUid &&
+          typeof targetOrder.pointsEarned === 'number' &&
+          targetOrder.pointsEarned > 0 &&
+          !targetOrder.pointsReversed
+        ) {
+          try {
+            const accSnap = await getDoc(doc(db, 'loyaltyAccounts', targetOrder.customerUid));
+            if (accSnap.exists()) {
+              const acc = accSnap.data() as LoyaltyAccount;
+              const revPts = Math.abs(targetOrder.pointsEarned);
+              const revTxId = `pts_rev_${sanitizeId(targetOrder.id)}`.slice(0, 120);
+              const revBatch = writeBatch(db);
+              revBatch.set(doc(db, 'pointTransactions', revTxId), {
+                id: revTxId,
+                customerUid: targetOrder.customerUid,
+                type: 'reversed',
+                points: -revPts,
+                orderId: targetOrder.id,
+                orderNumber: targetOrder.orderNumber,
+                description: `Reversed ${revPts} points due to ${nextStatus.toLowerCase()} on order ${targetOrder.orderNumber}`,
+                createdAt: now,
+              });
+              revBatch.update(doc(db, 'loyaltyAccounts', targetOrder.customerUid), {
+                availablePoints: Math.max(0, (acc.availablePoints || 0) - revPts),
+                updatedAt: now,
+              });
+              revBatch.update(doc(db, 'orders', targetOrder.id), {
+                pointsReversed: true,
+                updatedAt: now,
+              });
+              await revBatch.commit();
+            }
+          } catch (revErr) {
+            handleFirestoreError(revErr, OperationType.WRITE, `pointTransactions/rev_${targetOrder.id}`, true);
+          }
+        }
+
         if (targetOrder && statusChanged) {
           await logAdminAction({
             action: `order_updated_${sanitizeId(nextStatus)}`,
@@ -2215,10 +3305,27 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         throw new Error('Only the verified order owner can submit payment confirmation.');
       }
 
-      const reference = payload.paymentReference.trim().slice(0, 160);
-      if (reference.length < 3) {
-        throw new Error('Please enter a valid payment reference / transaction ID (min 3 characters).');
+      // Prompt 9: Validate & deduplicate submitted payment reference
+      const refCheck = validatePaymentReferenceSubmission({
+        reference: payload.paymentReference,
+        orderId,
+        existingOrders: orders,
+      });
+      if (!refCheck.valid) {
+        void logSecurityEvent({
+          eventType: refCheck.duplicateReference
+            ? 'duplicate_payment_reference'
+            : 'invalid_payment_reference',
+          severity: refCheck.duplicateReference ? 'high' : 'medium',
+          summary: `${refCheck.reason || 'Invalid payment reference'} (Order ${targetOrder.orderNumber})`,
+          targetType: 'order',
+          targetId: orderId,
+          metadataSummary: payload.paymentReference.trim().slice(0, 80),
+        });
+        throw new Error(refCheck.reason || 'Please enter a valid, unique transaction reference.');
       }
+
+      const reference = payload.paymentReference.trim().slice(0, 160);
 
       const safeProofUrl = payload.paymentProofUrl?.trim()
         ? sanitizeSafeUrl(payload.paymentProofUrl.trim(), true).slice(0, 1000)
@@ -2273,7 +3380,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         whatsappShareUrl: notif.whatsappShareUrl,
       };
     },
-    [user, isAdmin, orders, settings]
+    [user, isAdmin, orders, settings, logSecurityEvent]
   );
 
   const verifyOrderPaymentAdmin = useCallback(
@@ -2284,6 +3391,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     ): Promise<{ emailNotificationStatus?: string; whatsappShareUrl?: string }> => {
       if (!isAdmin) throw new Error('Admin privileges required.');
       const now = new Date().toISOString();
+      const targetOrder = orders.find((o) => o.id === orderId);
       if (decision === 'confirm') {
         const res = await updateOrderAdmin(
           orderId,
@@ -2298,6 +3406,116 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             notifyStage: 'paymentReceived',
           }
         );
+
+        // Prompt 11: Award Loyalty Points & Tier Upgrade ONLY on Admin payment confirmation (never double-award)
+        if (targetOrder && targetOrder.customerUid && !targetOrder.pointsEarned) {
+          const loyaltyCfg = settings.loyaltyConfig || DEFAULT_LOYALTY_CONFIG;
+          if (loyaltyCfg.enabled) {
+            const custOrdersConfirmed = orders.filter(
+              (o) =>
+                (o.customerUid === targetOrder.customerUid ||
+                  o.id === targetOrder.id) &&
+                o.orderStatus !== 'Cancelled' &&
+                o.orderStatus !== 'Refunded' &&
+                (o.id === targetOrder.id ||
+                  o.paymentStatus === 'Payment Confirmed' ||
+                  o.paymentStatus === 'Paid')
+            );
+            const totalQualifyingSpend = Number(
+              custOrdersConfirmed
+                .reduce((acc, o) => acc + Number(o.total || 0), 0)
+                .toFixed(2)
+            );
+            const existingAccSnap = await getDoc(
+              doc(db, 'loyaltyAccounts', targetOrder.customerUid)
+            );
+            const existingAcc = existingAccSnap.exists()
+              ? (existingAccSnap.data() as LoyaltyAccount)
+              : null;
+            const currentTier = existingAcc?.tier || 'New Customer';
+            const eligibleSpend = Math.max(
+              0,
+              Number(targetOrder.subtotal || targetOrder.total || 0) -
+                Number(targetOrder.discount || 0)
+            );
+            const earnedPoints = calculateEarnedPointsForOrder(
+              eligibleSpend,
+              currentTier,
+              loyaltyCfg
+            );
+            const nextTier = resolveLoyaltyTierFromHistory(
+              custOrdersConfirmed.length,
+              totalQualifyingSpend,
+              loyaltyCfg
+            );
+            const expiresAt = new Date(
+              Date.now() + (loyaltyCfg.pointsExpiryDays || 365) * 86400 * 1000
+            ).toISOString();
+            const referralCode =
+              existingAcc?.referralCode ||
+              generateCustomerReferralCode(
+                targetOrder.customerUid,
+                targetOrder.customerName
+              );
+
+            const batch = writeBatch(db);
+            const nextWallet: LoyaltyAccount = {
+              uid: targetOrder.customerUid,
+              customerEmail: targetOrder.customerEmail.toLowerCase().slice(0, 160),
+              customerName: targetOrder.customerName.slice(0, 120),
+              tier: nextTier,
+              availablePoints: (existingAcc?.availablePoints || 0) + earnedPoints,
+              lifetimePointsEarned: (existingAcc?.lifetimePointsEarned || 0) + earnedPoints,
+              lifetimePointsRedeemed: existingAcc?.lifetimePointsRedeemed || 0,
+              lifetimePointsExpired: existingAcc?.lifetimePointsExpired || 0,
+              confirmedOrdersCount: custOrdersConfirmed.length,
+              totalQualifyingSpend,
+              referralCode,
+              ...(targetOrder.referralCodeUsed && !existingAcc?.referredByCode
+                ? { referredByCode: targetOrder.referralCodeUsed }
+                : existingAcc?.referredByCode
+                ? { referredByCode: existingAcc.referredByCode }
+                : {}),
+              lastEarnedAt: now,
+              updatedAt: now,
+            };
+            batch.set(doc(db, 'loyaltyAccounts', targetOrder.customerUid), nextWallet, {
+              merge: true,
+            });
+            if (!existingAcc) {
+              batch.set(
+                doc(db, 'referralCodes', referralCode),
+                {
+                  code: referralCode,
+                  referrerUid: targetOrder.customerUid,
+                  active: true,
+                  createdAt: now,
+                },
+                { merge: true }
+              );
+            }
+            if (earnedPoints > 0) {
+              const txId = `pts_earn_${sanitizeId(targetOrder.id)}`.slice(0, 120);
+              const ptTx: PointTransaction = {
+                id: txId,
+                customerUid: targetOrder.customerUid,
+                type: 'earned',
+                points: earnedPoints,
+                orderId: targetOrder.id,
+                orderNumber: targetOrder.orderNumber,
+                description: `Earned ${earnedPoints} points for confirmed order ${targetOrder.orderNumber}`,
+                expiresAt,
+                createdAt: now,
+              };
+              batch.set(doc(db, 'pointTransactions', txId), ptTx);
+              batch.update(doc(db, 'orders', targetOrder.id), {
+                pointsEarned: earnedPoints,
+                updatedAt: now,
+              });
+            }
+            await batch.commit();
+          }
+        }
         return res || {};
       }
       const res = await updateOrderAdmin(
@@ -2313,7 +3531,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       );
       return res || {};
     },
-    [isAdmin, user, updateOrderAdmin]
+    [isAdmin, user, orders, settings.loyaltyConfig, updateOrderAdmin]
   );
 
   const updateOrderShippingAdmin = useCallback(
@@ -2456,11 +3674,48 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const updateSellerAdmin = useCallback(
-    async (sellerId: string, updates: Partial<Seller>) => {
+    async (
+      sellerId: string,
+      updates: Partial<Seller>,
+      options?: { verificationNote?: string }
+    ) => {
       if (!isAdmin) throw new Error('Admin privileges required.');
       const target = sellers.find((s) => s.id === sellerId);
       const now = new Date().toISOString();
       try {
+        const nextStatus: SellerStatus = updates.status || target?.status || 'pending';
+        let nextLevel: SellerVerificationLevel | undefined = updates.verificationLevel;
+        if (!nextLevel) {
+          if (updates.status === 'suspended' || updates.status === 'rejected') {
+            nextLevel = 'Suspended Seller';
+          } else if (updates.status === 'active' && !target?.verificationLevel) {
+            nextLevel = 'Under Review';
+          } else {
+            nextLevel = target?.verificationLevel || 'New Seller';
+          }
+        }
+
+        const prevVerHistory = Array.isArray(target?.verificationHistory)
+          ? target.verificationHistory
+          : [];
+        const levelChanged =
+          nextLevel !== target?.verificationLevel ||
+          nextStatus !== target?.status ||
+          Boolean(options?.verificationNote);
+        const verEntry: SellerVerificationHistoryEntry | null = levelChanged
+          ? {
+              level: nextLevel,
+              status: nextStatus,
+              action: `Verification updated to ${nextLevel} (${nextStatus})`,
+              actorUid: user?.uid || 'admin',
+              actorEmail: (user?.email || 'ukusa2439@gmail.com').slice(0, 160),
+              ...(options?.verificationNote?.trim()
+                ? { note: options.verificationNote.trim().slice(0, 300) }
+                : {}),
+              changedAt: now,
+            }
+          : null;
+
         const merged: Seller = {
           ...(target || {
             id: sellerId,
@@ -2473,11 +3728,23 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             createdAt: now,
           }),
           ...updates,
+          verificationLevel: nextLevel,
+          ...(verEntry
+            ? { verificationHistory: [...prevVerHistory, verEntry].slice(-30) }
+            : {}),
+          ...(nextLevel === 'Verified Seller' && !target?.verifiedAt
+            ? {
+                verifiedAt: now,
+                verifiedByAdmin: (user?.email || 'ukusa2439@gmail.com').slice(0, 160),
+              }
+            : {}),
           updatedAt: now,
         };
         await setDoc(doc(db, 'sellers', sellerId), merged, { merge: true });
         await logAdminAction({
-          action: updates.status
+          action: updates.verificationLevel
+            ? `seller_verification_${sanitizeId(updates.verificationLevel)}`
+            : updates.status
             ? `seller_status_${updates.status}`
             : updates.tier
             ? `seller_tier_${updates.tier}`
@@ -2485,13 +3752,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           targetType: 'seller',
           targetId: sellerId,
           targetLabel: merged.shopName,
-          details: Object.keys(updates).join(', '),
+          details:
+            options?.verificationNote ||
+            Object.keys(updates).join(', '),
         });
+        if (updates.status === 'suspended' || updates.status === 'rejected' || updates.verificationLevel === 'Suspended Seller') {
+          void logSecurityEvent({
+            eventType: 'seller_status_changed',
+            severity: 'medium',
+            summary: `Seller "${merged.shopName}" status changed to ${nextStatus} / ${nextLevel}`,
+            targetType: 'seller',
+            targetId: sellerId,
+            metadataSummary: options?.verificationNote || updates.suspensionReason,
+          });
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `sellers/${sellerId}`);
       }
     },
-    [isAdmin, sellers, logAdminAction]
+    [isAdmin, sellers, user, logAdminAction, logSecurityEvent]
   );
 
   const deleteSellerAdmin = useCallback(
@@ -3816,6 +5095,209 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [isAdmin, updateMarketplaceSettings, logAdminAction]
   );
 
+  // ================= PROMPT 11: COUPONS, PROMOTIONS, REFERRALS & RECOVERY ADMIN =================
+
+  const saveCouponAdmin = useCallback(
+    async (
+      payload: Omit<Coupon, 'createdAt' | 'updatedAt' | 'usageCount'> & { usageCount?: number }
+    ) => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const code = normalizeCouponCode(payload.code || payload.id);
+      if (code.length < 3) {
+        throw new Error('Coupon code must contain at least 3 alphanumeric characters.');
+      }
+      const now = new Date().toISOString();
+      const existing = coupons.find((c) => c.id === code);
+      const couponDoc: Coupon = {
+        ...payload,
+        id: code,
+        code,
+        usageCount: existing?.usageCount ?? payload.usageCount ?? 0,
+        createdByEmail: existing?.createdByEmail || (user?.email || 'ukusa2439@gmail.com').slice(0, 160),
+        createdAt: existing?.createdAt || now,
+        updatedAt: now,
+      };
+      try {
+        await setDoc(doc(db, 'coupons', code), couponDoc);
+        await logAdminAction({
+          action: existing ? 'coupon_updated' : 'coupon_created',
+          targetType: 'marketing',
+          targetId: code,
+          targetLabel: code,
+          details: `${couponDoc.discountType} (${couponDoc.discountValue}) · Active: ${couponDoc.active}`,
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `coupons/${code}`);
+      }
+    },
+    [isAdmin, coupons, user, logAdminAction]
+  );
+
+  const deleteCouponAdmin = useCallback(
+    async (couponId: string) => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const cleanId = normalizeCouponCode(couponId);
+      try {
+        await deleteDoc(doc(db, 'coupons', cleanId));
+        await logAdminAction({
+          action: 'coupon_deleted',
+          targetType: 'marketing',
+          targetId: cleanId,
+          targetLabel: cleanId,
+          details: 'Coupon deleted by Administrator',
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `coupons/${cleanId}`);
+      }
+    },
+    [isAdmin, logAdminAction]
+  );
+
+  const savePromotionAdmin = useCallback(
+    async (payload: Omit<PromotionCampaign, 'createdAt' | 'updatedAt'>) => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const id = sanitizeId(payload.id) || createClientUuid('promo');
+      const existing = promotions.find((p) => p.id === id);
+      const now = new Date().toISOString();
+      const promoDoc: PromotionCampaign = {
+        ...payload,
+        id,
+        title: payload.title.trim().slice(0, 120),
+        headline: payload.headline.trim().slice(0, 160),
+        bannerText: payload.bannerText.trim().slice(0, 400),
+        destinationPath: (payload.destinationPath || '/products').trim().slice(0, 200),
+        createdAt: existing?.createdAt || now,
+        updatedAt: now,
+      };
+      try {
+        await setDoc(doc(db, 'promotions', id), promoDoc);
+        await logAdminAction({
+          action: existing ? 'promotion_updated' : 'promotion_created',
+          targetType: 'marketing',
+          targetId: id,
+          targetLabel: promoDoc.title,
+          details: `Approved: ${promoDoc.approvedByAdmin} · Enabled: ${promoDoc.enabled}`,
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `promotions/${id}`);
+      }
+    },
+    [isAdmin, promotions, logAdminAction]
+  );
+
+  const deletePromotionAdmin = useCallback(
+    async (promoId: string) => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const cleanId = sanitizeId(promoId);
+      try {
+        await deleteDoc(doc(db, 'promotions', cleanId));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `promotions/${cleanId}`);
+      }
+    },
+    [isAdmin]
+  );
+
+  const approveOrRejectReferralAdmin = useCallback(
+    async (referralId: string, decision: 'approved' | 'rejected', reason?: string) => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const target = referrals.find((r) => r.id === referralId);
+      if (!target) throw new Error('Referral record not found.');
+      if (target.status === decision) return;
+      if (target.referrerUid === target.referredUid) {
+        throw new Error('Self-referrals are blocked.');
+      }
+      const now = new Date().toISOString();
+      if (decision === 'approved') {
+        const qualifyingOrder = target.orderId
+          ? orders.find((o) => o.id === target.orderId)
+          : undefined;
+        if (
+          qualifyingOrder &&
+          qualifyingOrder.paymentStatus !== 'Payment Confirmed' &&
+          qualifyingOrder.paymentStatus !== 'Paid'
+        ) {
+          throw new Error(
+            'Referral reward can only be approved after the referred customer’s order payment is confirmed.'
+          );
+        }
+        const refAccSnap = await getDoc(doc(db, 'loyaltyAccounts', target.referrerUid));
+        const refAcc = refAccSnap.exists() ? (refAccSnap.data() as LoyaltyAccount) : null;
+        const pts = Math.max(0, Number(target.rewardPointsAwarded || 100));
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'referrals', referralId), {
+          status: 'approved',
+          updatedAt: now,
+        });
+        if (pts > 0) {
+          const txId = `pts_ref_${sanitizeId(referralId)}`.slice(0, 120);
+          batch.set(doc(db, 'pointTransactions', txId), {
+            id: txId,
+            customerUid: target.referrerUid,
+            type: 'bonus_referral',
+            points: pts,
+            referralId,
+            orderId: target.orderId,
+            orderNumber: target.orderNumber,
+            description: `Referral reward (+${pts} pts) for inviting ${target.referredEmail}`,
+            createdAt: now,
+          });
+          batch.set(
+            doc(db, 'loyaltyAccounts', target.referrerUid),
+            {
+              uid: target.referrerUid,
+              customerEmail: (refAcc?.customerEmail || target.referrerEmail || '').slice(0, 160),
+              customerName: refAcc?.customerName || 'Referrer',
+              tier: refAcc?.tier || 'New Customer',
+              availablePoints: (refAcc?.availablePoints || 0) + pts,
+              lifetimePointsEarned: (refAcc?.lifetimePointsEarned || 0) + pts,
+              lifetimePointsRedeemed: refAcc?.lifetimePointsRedeemed || 0,
+              lifetimePointsExpired: refAcc?.lifetimePointsExpired || 0,
+              confirmedOrdersCount: refAcc?.confirmedOrdersCount || 0,
+              totalQualifyingSpend: refAcc?.totalQualifyingSpend || 0,
+              referralCode: target.referralCode,
+              lastEarnedAt: now,
+              updatedAt: now,
+            },
+            { merge: true }
+          );
+        }
+        await batch.commit();
+      } else {
+        await updateDoc(doc(db, 'referrals', referralId), {
+          status: 'rejected',
+          ...(reason?.trim() ? { rejectionReason: reason.trim().slice(0, 300) } : {}),
+          updatedAt: now,
+        });
+      }
+      await logAdminAction({
+        action: `referral_${decision}`,
+        targetType: 'loyalty',
+        targetId: referralId,
+        targetLabel: target.referralCode,
+        details: reason || `Referral ${decision}`,
+      });
+    },
+    [isAdmin, referrals, orders, logAdminAction]
+  );
+
+  const updateAbandonedCartAdmin = useCallback(
+    async (uid: string, recoveryStatus: AbandonedCart['recoveryStatus'], note?: string) => {
+      if (!isAdmin) throw new Error('Admin privileges required.');
+      const cleanUid = sanitizeId(uid);
+      try {
+        await updateDoc(doc(db, 'abandonedCarts', cleanUid), {
+          recoveryStatus,
+          ...(note?.trim() ? { lastRecoveryNote: note.trim().slice(0, 300) } : {}),
+          updatedAt: new Date().toISOString(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `abandonedCarts/${cleanUid}`);
+      }
+    },
+    [isAdmin]
+  );
+
   const value: StoreContextValue = {
     user,
     authReady,
@@ -3832,6 +5314,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     supportConversations,
     analyticsEvents,
     reviews,
+    reviewReports,
+    securityEvents,
+    coupons,
+    couponRedemptions,
+    loyaltyAccount,
+    loyaltyAccounts,
+    pointTransactions,
+    referrals,
+    promotions,
+    abandonedCarts,
     manufacturingRequests,
     qualityInspections,
     settings,
@@ -3857,6 +5349,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     removeFromCart,
     clearCart,
     searchProducts,
+    fetchProductsPage,
     getShippingFeeForCountry,
     getCommissionRateForSeller,
     getSellerFinancials,
@@ -3864,6 +5357,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     trackOrderByNumberAndEmail,
     saveCustomerProfile,
     submitReview,
+    reportReview,
+    moderateReviewAdmin,
+    resolveReviewReportAdmin,
+    logSecurityEvent,
+    resolveSecurityEventAdmin,
     submitInquiry,
     trackAnalyticsEvent,
     registerSeller,
@@ -3904,6 +5402,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     saveManufacturingInternalNote,
     submitQualityInspection,
     updateManufacturingCategoriesAdmin,
+    ensureLoyaltyAccount,
+    validateCouponCode,
+    validateReferralCode,
+    buyAgainFromOrder,
+    saveCouponAdmin,
+    deleteCouponAdmin,
+    savePromotionAdmin,
+    deletePromotionAdmin,
+    approveOrRejectReferralAdmin,
+    updateAbandonedCartAdmin,
   };
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;

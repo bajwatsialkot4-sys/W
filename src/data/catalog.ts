@@ -12,6 +12,11 @@ import leatherJacketImg from '../assets/images/wlord_leather_jacket_179614526235
 import footballKitImg from '../assets/images/wlord_football_kit_1796145262984.jpg';
 import { DEFAULT_COMMISSION_RATES } from '../services/commissionUtils';
 import { DEFAULT_TRUST_PAGES } from '../services/securityUtils';
+import {
+  DEFAULT_FIRST_ORDER_OFFER,
+  DEFAULT_LOYALTY_CONFIG,
+  DEFAULT_REFERRAL_CONFIG,
+} from '../services/loyaltyUtils';
 import { EXPANDED_CATALOG_PRODUCTS } from './expandedCatalog';
 
 export const BRAND_LOGO_URL =
@@ -263,6 +268,9 @@ export const DEFAULT_MARKETPLACE_SETTINGS: MarketplaceSettings = {
       'Hello {customerName}, 10-point quality control inspection for {requestNumber} is complete ({qcOutcome}). View inspection details in My Account.',
   },
   trustPages: DEFAULT_TRUST_PAGES,
+  loyaltyConfig: DEFAULT_LOYALTY_CONFIG,
+  referralConfig: DEFAULT_REFERRAL_CONFIG,
+  firstOrderOffer: DEFAULT_FIRST_ORDER_OFFER,
   payoneerWorkflowNote:
     'Orders undergo manual Admin approval before Payoneer or direct invoice links are dispatched to verify stock and custom sizing.',
 };

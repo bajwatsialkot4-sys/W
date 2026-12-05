@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertTriangle, Clock, ShieldCheck, Store } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
@@ -6,10 +6,29 @@ import { signInWithGooglePopup, signOutAccount } from '../services/authUtils';
 import SEO from '../components/SEO';
 
 export const SellerLogin: React.FC = () => {
-  const { user, authReady, sellers } = useStore();
+  const { user, authReady, sellers, logSecurityEvent } = useStore();
   const navigate = useNavigate();
+  const loggedBlockedRef = useRef<string | null>(null);
 
   const matchedSeller = sellers.find((s) => user && s.ownerUid === user.uid);
+
+  useEffect(() => {
+    if (
+      matchedSeller &&
+      (matchedSeller.status === 'suspended' || matchedSeller.status === 'rejected') &&
+      loggedBlockedRef.current !== matchedSeller.id
+    ) {
+      loggedBlockedRef.current = matchedSeller.id;
+      void logSecurityEvent({
+        eventType: 'failed_login',
+        severity: 'high',
+        summary: `Restricted seller (${matchedSeller.status}) attempted portal access: ${matchedSeller.shopName}`,
+        targetType: 'seller',
+        targetId: matchedSeller.id,
+        metadataSummary: user?.email || undefined,
+      });
+    }
+  }, [matchedSeller, user?.email, logSecurityEvent]);
 
   return (
     <div className="bg-[#F8F9FA] min-h-screen py-16 px-4">

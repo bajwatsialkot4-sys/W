@@ -3,8 +3,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Check,
   ChevronLeft,
+  Flag,
   Globe,
   Heart,
+  ImagePlus,
   Ruler,
   Share2,
   ShieldCheck,
@@ -12,16 +14,26 @@ import {
   Star,
   Store,
   Truck,
+  X,
   Zap,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
-import { signInWithGooglePopup } from '../services/authUtils';
+import { sanitizeSafeUrl, signInWithGooglePopup } from '../services/authUtils';
 import { getSellerTierLabel, isProductPubliclyVisible } from '../services/commissionUtils';
 import {
   APPAREL_SIZE_CHART,
   FOOTWEAR_SIZE_CHART,
   INTERNATIONAL_DESTINATIONS,
 } from '../services/marketingUtils';
+import {
+  computeProductReviewStats,
+  findEligibleOrderForProductReview,
+  hasCustomerAlreadyReviewedProduct,
+  isSellerVerifiedPublicly,
+  resolveSellerVerificationLevel,
+} from '../services/securityUtils';
+import { processQcInspectionPhoto } from '../services/uploadUtils';
+import { ReviewReportReason } from '../types/marketplace';
 import ProductImage from '../components/ProductImage';
 import ProductCard from '../components/ProductCard';
 import SEO from '../components/SEO';
@@ -32,6 +44,7 @@ export const ProductDetail: React.FC = () => {
   const {
     products,
     sellers,
+    orders,
     reviews,
     user,
     isAdmin,
@@ -43,6 +56,7 @@ export const ProductDetail: React.FC = () => {
     isInWishlist,
     recordRecentlyViewed,
     submitReview,
+    reportReview,
     trackAnalyticsEvent,
     t,
   } = useStore();
@@ -65,9 +79,17 @@ export const ProductDetail: React.FC = () => {
 
   const [reviewRating, setReviewRating] = useState<number>(5);
   const [reviewComment, setReviewComment] = useState('');
+  const [reviewPhotos, setReviewPhotos] = useState<string[]>([]);
+  const [reviewPhotoUrlDraft, setReviewPhotoUrlDraft] = useState('');
+  const [uploadingReviewPhoto, setUploadingReviewPhoto] = useState(false);
   const [reviewBusy, setReviewBusy] = useState(false);
   const [reviewError, setReviewError] = useState('');
   const [reviewSuccess, setReviewSuccess] = useState(false);
+
+  const [reportingReviewId, setReportingReviewId] = useState<string | null>(null);
+  const [reportReason, setReportReason] = useState<ReviewReportReason>('spam');
+  const [reportDetails, setReportDetails] = useState('');
+  const [reportNotice, setReportNotice] = useState('');
 
   const initializedProductIdRef = useRef<string | null>(null);
   const trackedProductIdRef = useRef<string | null>(null);
@@ -98,9 +120,27 @@ export const ProductDetail: React.FC = () => {
     product && (isPublic || isAdmin || (user && user.uid === product.sellerOwnerUid))
   );
 
-  const productReviews = useMemo(
+  const rawProductReviews = useMemo(
     () => reviews.filter((r) => r.productId === product?.id),
     [reviews, product]
+  );
+  const reviewStats = useMemo(() => computeProductReviewStats(rawProductReviews), [rawProductReviews]);
+  const productReviews = reviewStats.visibleReviews;
+
+  const eligibleOrderForReview = useMemo(
+    () =>
+      product && user?.emailVerified
+        ? findEligibleOrderForProductReview(product.id, user.uid, user.email || undefined, orders)
+        : undefined,
+    [product, user, orders]
+  );
+
+  const alreadyReviewedByUser = useMemo(
+    () =>
+      product && user?.uid
+        ? hasCustomerAlreadyReviewedProduct(product.id, user.uid, rawProductReviews)
+        : false,
+    [product, user?.uid, rawProductReviews]
   );
 
   const relatedProducts = useMemo(() => {
@@ -162,6 +202,22 @@ export const ProductDetail: React.FC = () => {
     navigate('/cart');
   };
 
+  const handleReviewPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setReviewError('');
+    setUploadingReviewPhoto(true);
+    try {
+      const url = await processQcInspectionPhoto(file);
+      setReviewPhotos((prev) => Array.from(new Set([...prev, url])).slice(0, 2));
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : 'Unable to attach review photo.');
+    } finally {
+      setUploadingReviewPhoto(false);
+      e.target.value = '';
+    }
+  };
+
   const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setReviewError('');
@@ -172,8 +228,9 @@ export const ProductDetail: React.FC = () => {
     }
     setReviewBusy(true);
     try {
-      await submitReview(product.id, reviewRating, reviewComment);
+      await submitReview(product.id, reviewRating, reviewComment, reviewPhotos);
       setReviewComment('');
+      setReviewPhotos([]);
       setReviewSuccess(true);
     } catch (err) {
       setReviewError(err instanceof Error ? err.message : 'Unable to submit review.');
@@ -182,9 +239,24 @@ export const ProductDetail: React.FC = () => {
     }
   };
 
-  const totalReviewCount = productReviews.length || product.ratingCount || 0;
+  const handleReportReviewSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reportingReviewId) return;
+    try {
+      await reportReview(reportingReviewId, reportReason, reportDetails);
+      setReportingReviewId(null);
+      setReportDetails('');
+      setReportNotice('Thank you. Your report has been logged for Admin review.');
+    } catch (err) {
+      setReportNotice(err instanceof Error ? err.message : 'Unable to submit review report.');
+    }
+  };
+
+  const totalReviewCount = reviewStats.count || product.ratingCount || 0;
+  const displayedRating = reviewStats.averageRating ?? product.rating ?? 5;
   const wishlisted = isInWishlist(product.id);
-  const canonicalProductUrl = `https://www.wlordmarket.com/#/products/${encodeURIComponent(product.id)}`;
+  const canonicalProductUrl = `https://www.wlordmarket.com/products/${encodeURIComponent(product.id)}`;
+  const primaryAltText = product.seoImageAlt || product.name;
 
   const handleCopyProductLink = async () => {
     try {
@@ -205,26 +277,35 @@ export const ProductDetail: React.FC = () => {
           product.description ||
           `${product.name} crafted in Sialkot by ${product.sellerName || 'W LORD MARKET'} for worldwide shipping.`
         }
-        keywords={`${product.name}, ${product.category}, Custom Sportswear Manufacturer, Wholesale Clothing, W LORD MARKET`}
+        keywords={
+          (product.seoKeywords && product.seoKeywords.length > 0
+            ? product.seoKeywords.join(', ')
+            : `${product.name}, ${product.category}, Custom Sportswear Manufacturer, Wholesale Clothing, W LORD MARKET`)
+        }
         canonicalPath={`/products/${product.id}`}
         ogType="product"
         image={activeImage || product.image}
+        breadcrumbs={[
+          { name: 'Home', path: '/' },
+          { name: product.category, path: `/products?category=${encodeURIComponent(product.category)}` },
+          { name: product.name, path: `/products/${product.id}` },
+        ]}
         schemaJson={{
           '@context': 'https://schema.org',
           '@type': 'Product',
           name: product.name,
           image: galleryImages,
-          description: product.description,
+          description: product.seoDescription || product.description,
           sku: product.sku || product.id,
           brand: {
             '@type': 'Brand',
-            name: 'W LORD MARKET',
+            name: product.manufacturerBrand || productSeller?.shopName || 'W LORD MARKET',
           },
           ...(totalReviewCount > 0
             ? {
                 aggregateRating: {
                   '@type': 'AggregateRating',
-                  ratingValue: Number((product.rating || 5).toFixed(1)),
+                  ratingValue: Number(displayedRating.toFixed(1)),
                   reviewCount: totalReviewCount,
                 },
               }
@@ -253,7 +334,22 @@ export const ProductDetail: React.FC = () => {
             <strong className="uppercase">{product.approvalStatus || 'approved'}</strong>. Public buyers cannot view or purchase this item until approved and store status is Active.
           </div>
         )}
-        <div className="mb-6">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <nav aria-label="Breadcrumb" className="text-xs text-gray-500 flex flex-wrap items-center gap-1.5">
+            <Link to="/" className="hover:text-[#0D0F12] font-semibold">
+              Home
+            </Link>
+            <span>/</span>
+            <Link
+              to={`/products?category=${encodeURIComponent(product.category)}`}
+              className="hover:text-[#0D0F12] font-semibold uppercase"
+            >
+              {product.category}
+            </Link>
+            <span>/</span>
+            <span className="text-[#0D0F12] font-bold">{product.name}</span>
+          </nav>
+
           <Link
             to="/products"
             className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-600 hover:text-[#1D4ED8]"
@@ -269,8 +365,9 @@ export const ProductDetail: React.FC = () => {
             <div className="aspect-[4/5] bg-[#F3F4F6] border border-gray-200 overflow-hidden">
               <ProductImage
                 src={activeImage || product.image}
-                alt={product.name}
+                alt={primaryAltText}
                 loading="eager"
+                sizes="(max-width: 1024px) 100vw, 50vw"
                 className="w-full h-full object-cover"
               />
             </div>
@@ -599,15 +696,22 @@ export const ProductDetail: React.FC = () => {
                     )}
                   </span>
                 </div>
-                {productSeller?.isGoldSeller ? (
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#B45309]">
-                    Gold Seller
-                  </span>
-                ) : productSeller ? (
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-gray-600">
-                    {getSellerTierLabel(productSeller.tier)}
-                  </span>
-                ) : null}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {productSeller && isSellerVerifiedPublicly(productSeller) && (
+                    <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider">
+                      <ShieldCheck size={11} /> Verified Seller
+                    </span>
+                  )}
+                  {productSeller?.isGoldSeller ? (
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#B45309]">
+                      Gold Seller
+                    </span>
+                  ) : productSeller ? (
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-gray-600">
+                      {getSellerTierLabel(productSeller.tier)} · {resolveSellerVerificationLevel(productSeller)}
+                    </span>
+                  ) : null}
+                </div>
               </div>
 
               {productSeller && (
@@ -700,11 +804,40 @@ export const ProductDetail: React.FC = () => {
             <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight mb-4">
               {t.writeReview}
             </h2>
-            {user && user.emailVerified ? (
+            {!user || !user.emailVerified ? (
+              <div className="bg-[#F8F9FA] border border-gray-200 p-6 space-y-4">
+                <p className="text-sm text-gray-600">{t.signInToReview}</p>
+                <button
+                  type="button"
+                  onClick={() => signInWithGooglePopup()}
+                  className="bg-[#0D0F12] text-white px-5 py-2.5 text-xs font-bold uppercase tracking-widest cursor-pointer"
+                >
+                  Sign In with Google
+                </button>
+              </div>
+            ) : alreadyReviewedByUser ? (
+              <div className="bg-emerald-50 border border-emerald-200 p-5 text-xs text-emerald-900 space-y-1.5">
+                <div className="font-bold uppercase">Verified Review Recorded</div>
+                <p>You have already submitted a verified buyer review for this product.</p>
+              </div>
+            ) : !eligibleOrderForReview ? (
+              <div className="bg-[#F8F9FA] border border-gray-200 p-6 space-y-2 text-xs text-gray-700">
+                <div className="font-bold uppercase text-[#0D0F12] flex items-center gap-1.5">
+                  <ShieldCheck size={15} className="text-emerald-700" />
+                  <span>Verified Purchase Reviews Only</span>
+                </div>
+                <p className="leading-relaxed">
+                  To protect international buyers from fake reviews, only customers with a confirmed or progressing order containing this product can publish a review.
+                </p>
+              </div>
+            ) : (
               <form
                 onSubmit={handleReviewSubmit}
                 className="bg-[#F8F9FA] border border-gray-200 p-5 space-y-4"
               >
+                <div className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5">
+                  Verified Purchase Eligible · Order #{eligibleOrderForReview.orderNumber}
+                </div>
                 <div>
                   <label className="block text-xs font-bold uppercase tracking-wider mb-1">
                     Rating
@@ -734,10 +867,70 @@ export const ProductDetail: React.FC = () => {
                     className="w-full border border-gray-300 px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#0D0F12]"
                   />
                 </div>
+
+                {/* Optional Photo Upload / URL (up to 2) */}
+                <div className="space-y-2">
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-600">
+                    Optional Product Photos ({reviewPhotos.length}/2)
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    <label className="inline-flex items-center gap-1.5 border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold cursor-pointer hover:border-[#0D0F12]">
+                      <ImagePlus size={13} />
+                      <span>{uploadingReviewPhoto ? 'Uploading...' : 'Upload Photo'}</span>
+                      <input
+                        type="file"
+                        accept=".jpg,.jpeg,.png,.webp"
+                        className="hidden"
+                        disabled={uploadingReviewPhoto || reviewPhotos.length >= 2}
+                        onChange={handleReviewPhotoUpload}
+                      />
+                    </label>
+                    <div className="flex gap-1 flex-1 min-w-[180px]">
+                      <input
+                        type="url"
+                        value={reviewPhotoUrlDraft}
+                        onChange={(e) => setReviewPhotoUrlDraft(e.target.value)}
+                        placeholder="Or https:// image URL"
+                        className="flex-1 border border-gray-300 px-2.5 py-1 text-xs bg-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const safe = sanitizeSafeUrl(reviewPhotoUrlDraft, false);
+                          if (safe && reviewPhotos.length < 2) {
+                            setReviewPhotos((prev) => Array.from(new Set([...prev, safe])));
+                            setReviewPhotoUrlDraft('');
+                          }
+                        }}
+                        className="border border-gray-300 bg-white px-2.5 py-1 text-xs font-bold uppercase cursor-pointer"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  </div>
+                  {reviewPhotos.length > 0 && (
+                    <div className="flex gap-2 pt-1">
+                      {reviewPhotos.map((u, idx) => (
+                        <div key={idx} className="relative w-14 h-14 border border-gray-300 overflow-hidden bg-white">
+                          <img src={u} alt="Review preview" className="w-full h-full object-cover" />
+                          <button
+                            type="button"
+                            onClick={() => setReviewPhotos((prev) => prev.filter((_, i) => i !== idx))}
+                            className="absolute top-0 right-0 bg-black/70 text-white p-0.5 cursor-pointer"
+                            aria-label="Remove review photo"
+                          >
+                            <X size={10} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 {reviewError && <p className="text-xs text-red-600">{reviewError}</p>}
                 {reviewSuccess && (
-                  <p className="text-xs text-emerald-700">
-                    Thank you! Your review has been published.
+                  <p className="text-xs text-emerald-700 font-semibold">
+                    Thank you! Your verified review has been published.
                   </p>
                 )}
                 <button
@@ -748,24 +941,18 @@ export const ProductDetail: React.FC = () => {
                   {reviewBusy ? 'Submitting...' : t.submitReview}
                 </button>
               </form>
-            ) : (
-              <div className="bg-[#F8F9FA] border border-gray-200 p-6 space-y-4">
-                <p className="text-sm text-gray-600">{t.signInToReview}</p>
-                <button
-                  type="button"
-                  onClick={() => signInWithGooglePopup()}
-                  className="bg-[#0D0F12] text-white px-5 py-2.5 text-xs font-bold uppercase tracking-widest cursor-pointer"
-                >
-                  Sign In with Google
-                </button>
-              </div>
             )}
           </div>
 
           <div className="lg:col-span-7">
-            <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight mb-4">
-              {t.reviewsTitle} ({productReviews.length})
-            </h2>
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <h2 className="font-display text-2xl font-extrabold uppercase tracking-tight">
+                {t.reviewsTitle} ({productReviews.length})
+              </h2>
+              {reportNotice && (
+                <span className="text-xs font-semibold text-emerald-700">{reportNotice}</span>
+              )}
+            </div>
             {productReviews.length === 0 ? (
               <p className="text-sm text-gray-500 border border-gray-200 p-6">
                 {t.noReviewsYet}
@@ -773,8 +960,8 @@ export const ProductDetail: React.FC = () => {
             ) : (
               <div className="space-y-4">
                 {productReviews.map((rev) => (
-                  <div key={rev.id} className="border border-gray-200 p-5">
-                    <div className="flex items-center justify-between mb-2">
+                  <div key={rev.id} className="border border-gray-200 p-5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-bold">{rev.authorName}</span>
                         {rev.verifiedPurchase && (
@@ -783,11 +970,23 @@ export const ProductDetail: React.FC = () => {
                           </span>
                         )}
                       </div>
-                      <span className="text-xs text-gray-400">
-                        {new Date(rev.createdAt).toLocaleDateString()}
-                      </span>
+                      <div className="flex items-center gap-3">
+                        <span className="text-xs text-gray-400">
+                          {new Date(rev.createdAt).toLocaleDateString()}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReportingReviewId(rev.id);
+                            setReportNotice('');
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] text-gray-400 hover:text-red-600 cursor-pointer"
+                        >
+                          <Flag size={11} /> Report
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1 mb-2">
+                    <div className="flex items-center gap-1">
                       {Array.from({ length: rev.rating }).map((_, idx) => (
                         <Star
                           key={idx}
@@ -797,12 +996,89 @@ export const ProductDetail: React.FC = () => {
                       ))}
                     </div>
                     <p className="text-sm text-gray-700">{rev.comment}</p>
+                    {Array.isArray(rev.photos) && rev.photos.length > 0 && (
+                      <div className="flex gap-2 pt-1">
+                        {rev.photos.map((photoUrl, pIdx) => (
+                          <a
+                            key={pIdx}
+                            href={photoUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="w-16 h-16 border border-gray-200 overflow-hidden block"
+                          >
+                            <ProductImage src={photoUrl} alt={`Customer photo ${pIdx + 1}`} />
+                          </a>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
             )}
           </div>
         </section>
+
+        {/* Report Review Modal */}
+        {reportingReviewId && (
+          <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+            <form
+              onSubmit={handleReportReviewSubmit}
+              className="bg-white border border-gray-300 max-w-md w-full p-6 space-y-4 text-xs"
+            >
+              <div className="flex items-center justify-between border-b border-gray-200 pb-3">
+                <h3 className="font-display text-xl font-extrabold uppercase">Report Review</h3>
+                <button
+                  type="button"
+                  onClick={() => setReportingReviewId(null)}
+                  className="p-1 border border-gray-300 cursor-pointer"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <div>
+                <label className="block font-bold uppercase text-gray-600 mb-1">Reason</label>
+                <select
+                  value={reportReason}
+                  onChange={(e) => setReportReason(e.target.value as ReviewReportReason)}
+                  className="w-full border border-gray-300 px-3 py-2 bg-white text-sm"
+                >
+                  <option value="spam">Spam or Promotional Link</option>
+                  <option value="abusive">Abusive or Inappropriate Language</option>
+                  <option value="misleading">Misleading or Inaccurate Content</option>
+                  <option value="fake_order_concern">Suspected Inauthentic Review</option>
+                  <option value="other">Other Policy Concern</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold uppercase text-gray-600 mb-1">
+                  Details (Optional)
+                </label>
+                <textarea
+                  rows={3}
+                  value={reportDetails}
+                  onChange={(e) => setReportDetails(e.target.value)}
+                  placeholder="Briefly explain why this review should be inspected..."
+                  className="w-full border border-gray-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReportingReviewId(null)}
+                  className="border border-gray-300 px-4 py-2 font-bold uppercase cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="bg-[#0D0F12] text-white px-4 py-2 font-bold uppercase cursor-pointer"
+                >
+                  Submit Report
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
 
         {/* Related Products */}
         {relatedProducts.length > 0 && (

@@ -171,7 +171,7 @@ export function buildGoogleMerchantXmlFeed(products: Product[], sellers?: Seller
           ? p.salePrice
           : p.price;
       const safeImg = sanitizeSafeUrl(p.image, false) || `https://www.wlordmarket.com${p.image.startsWith('/') ? p.image : `/${p.image}`}`;
-      const productUrl = `https://www.wlordmarket.com/#/products/${encodeURIComponent(p.id)}`;
+      const productUrl = `https://www.wlordmarket.com/products/${encodeURIComponent(p.id)}`;
       return `    <item>
       <g:id>${escapeXml(p.sku || p.id)}</g:id>
       <g:title>${escapeXml(p.name)}</g:title>

@@ -21,10 +21,15 @@ import {
   isSellerInactive2Months,
 } from '../services/commissionUtils';
 import {
+  resolveSellerVerificationLevel,
+  SELLER_VERIFICATION_LEVELS,
+} from '../services/securityUtils';
+import {
   Seller,
   SellerPrivate,
   SellerStatus,
   SellerTier,
+  SellerVerificationLevel,
   SupportTicketStatus,
 } from '../types/marketplace';
 import ProductImage from './ProductImage';
@@ -77,6 +82,9 @@ export const AdminSellerControlCenter: React.FC<AdminSellerControlCenterProps> =
   const [inspectedPrivate, setInspectedPrivate] = useState<SellerPrivate | null>(null);
   const [customRateDraft, setCustomRateDraft] = useState('');
   const [rankDraft, setRankDraft] = useState('50');
+  const [verificationLevelDraft, setVerificationLevelDraft] =
+    useState<SellerVerificationLevel>('New Seller');
+  const [verificationNoteDraft, setVerificationNoteDraft] = useState('');
   const [refundInputs, setRefundInputs] = useState<Record<string, string>>({});
 
   // Delete confirmation modal state
@@ -148,6 +156,8 @@ export const AdminSellerControlCenter: React.FC<AdminSellerControlCenterProps> =
         : ''
     );
     setRankDraft(String(seller.rank || 50));
+    setVerificationLevelDraft(resolveSellerVerificationLevel(seller));
+    setVerificationNoteDraft('');
     setInspectedPrivate(null);
     const priv = await getSellerPrivateContact(seller.id);
     setInspectedPrivate(priv);
@@ -327,6 +337,15 @@ export const AdminSellerControlCenter: React.FC<AdminSellerControlCenterProps> =
                           }`}
                         >
                           {getSellerTierLabel(s.tier)} ({rate}%)
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            resolveSellerVerificationLevel(s) === 'Verified Seller'
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              : 'bg-blue-50 text-[#1D4ED8] border border-blue-200'
+                          }`}
+                        >
+                          {resolveSellerVerificationLevel(s)}
                         </span>
                         {inactive && (
                           <span className="inline-flex items-center gap-1 bg-amber-50 border border-amber-300 text-amber-800 px-2 py-0.5 text-[10px] font-bold uppercase">
@@ -1072,6 +1091,78 @@ export const AdminSellerControlCenter: React.FC<AdminSellerControlCenterProps> =
                   </span>
                 </button>
               </div>
+            </div>
+
+            {/* 5-Stage Admin Seller Verification & Audit Trail */}
+            <div className="border border-gray-200 p-4 space-y-3 text-xs">
+              <div className="font-bold uppercase text-[#0D0F12] flex items-center gap-1.5">
+                <ShieldCheck size={14} className="text-emerald-700" />
+                <span>5-Stage Seller Verification Stage</span>
+              </div>
+              <div className="grid sm:grid-cols-3 gap-2">
+                <select
+                  value={verificationLevelDraft}
+                  onChange={(e) => setVerificationLevelDraft(e.target.value as SellerVerificationLevel)}
+                  className="border border-gray-300 px-2.5 py-2 bg-white font-semibold"
+                >
+                  {SELLER_VERIFICATION_LEVELS.map((lvl) => (
+                    <option key={lvl} value={lvl}>
+                      {lvl}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={verificationNoteDraft}
+                  onChange={(e) => setVerificationNoteDraft(e.target.value)}
+                  placeholder="Admin verification note (optional)"
+                  className="border border-gray-300 px-2.5 py-2 sm:col-span-2"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const updates: Partial<Seller> = {
+                    verificationLevel: verificationLevelDraft,
+                    ...(verificationLevelDraft === 'Verified Seller'
+                      ? { status: 'active' as SellerStatus }
+                      : verificationLevelDraft === 'Suspended Seller'
+                      ? {
+                          status: 'suspended' as SellerStatus,
+                          ...(verificationNoteDraft.trim()
+                            ? { suspensionReason: verificationNoteDraft.trim() }
+                            : {}),
+                        }
+                      : {}),
+                  };
+                  await updateSellerAdmin(inspectedSeller.id, updates, {
+                    verificationNote: verificationNoteDraft.trim() || undefined,
+                  });
+                  setInspectedSeller((prev) =>
+                    prev ? { ...prev, ...updates } : null
+                  );
+                  onNotify(`Updated verification stage to ${verificationLevelDraft}.`);
+                }}
+                className="bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2 font-bold uppercase cursor-pointer"
+              >
+                Save Verification Stage
+              </button>
+
+              {Array.isArray(inspectedSeller.verificationHistory) &&
+                inspectedSeller.verificationHistory.length > 0 && (
+                  <div className="bg-[#F8F9FA] border border-gray-200 p-3 space-y-1.5 max-h-36 overflow-y-auto">
+                    <div className="font-bold uppercase text-[10px] text-gray-500">
+                      Verification History
+                    </div>
+                    {inspectedSeller.verificationHistory.map((h, idx) => (
+                      <div key={idx} className="text-[11px] text-gray-700">
+                        <strong className="text-[#0D0F12]">{h.level}</strong> ·{' '}
+                        {new Date(h.changedAt).toLocaleString()} ({h.actorEmail || h.actorUid || 'Admin'})
+                        {h.note ? ` — ${h.note}` : ''}
+                      </div>
+                    ))}
+                  </div>
+                )}
             </div>
 
             {/* Seller Order Splits & Refund Adjustment */}

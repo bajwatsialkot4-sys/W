@@ -34,29 +34,37 @@ try {
 interface ServerCatalogItem {
   id: string;
   name: string;
+  category: string;
+  description?: string;
+  image?: string;
   price: number;
   salePrice?: number;
   stock: number;
   status?: string;
+  approvalStatus?: string;
+  sellerName?: string;
+  sku?: string;
+  updatedAt?: string;
+  createdAt?: string;
 }
 
 const CORE_SEEDED_PRICE_BOOK: ServerCatalogItem[] = [
-  { id: 'wl-fashion-hoodie-55', name: 'Fashion Hoodie', price: 55, stock: 250, status: 'active' },
-  { id: 'wl-tracksuit-75', name: 'Pro Tracksuit Set', price: 75, stock: 180, status: 'active' },
-  { id: 'wl-basic-tshirt-20', name: 'Basic T-Shirt', price: 20, stock: 600, status: 'active' },
-  { id: 'wl-graphic-tshirt-25', name: 'Graphic T-Shirt', price: 25, stock: 480, status: 'active' },
-  { id: 'wl-classic-hoodie-45', name: 'Pullover Fleece Hoodie', price: 45, stock: 320, status: 'active' },
-  { id: 'wl-sports-jacket-65', name: 'All-Weather Sports Jacket', price: 65, stock: 150, status: 'active' },
-  { id: 'wl-leather-jacket-120', name: 'Full-Grain Sialkot Leather Jacket', price: 120, stock: 75, status: 'active' },
-  { id: 'wl-bomber-jacket-85', name: 'Varsity & Bomber Flight Jacket', price: 85, stock: 90, status: 'active' },
-  { id: 'wl-football-kit-48', name: 'Pro Match Football Jersey & Supporter Kit', price: 48, salePrice: 42, stock: 400, status: 'active' },
-  { id: 'wl-basketball-uniform-40', name: 'Elite Sublimated Basketball Uniform', price: 40, stock: 500, status: 'active' },
-  { id: 'wl-american-football-35', name: 'Heavy-Duty American Football Jersey', price: 35, stock: 350, status: 'active' },
-  { id: 'wl-ice-hockey-42', name: 'Pro Rink Ice Hockey Jersey', price: 42, stock: 220, status: 'active' },
-  { id: 'wl-baseball-jersey-35', name: 'Button-Down Pro Baseball Jersey', price: 35, stock: 270, status: 'active' },
-  { id: 'wl-embroidered-cap-28', name: '3D Embroidered Structured Cap', price: 28, stock: 420, status: 'active' },
-  { id: 'wl-athletic-shorts-30', name: 'Quick-Dry Performance Shorts', price: 30, stock: 390, status: 'active' },
-  { id: 'wl-custom-oem-program-95', name: 'Private Label Custom Clothing & OEM Pack', price: 95, stock: 100, status: 'active' },
+  { id: 'wl-fashion-hoodie-55', name: 'Fashion Hoodie', category: 'hoodies', image: 'https://res.cloudinary.com/dc0ytviey/image/upload/v1774960832/IMG-20260329-WA0166_ok6rhn.jpg', price: 55, stock: 250, status: 'active' },
+  { id: 'wl-tracksuit-75', name: 'Pro Tracksuit Set', category: 'tracksuits', image: 'https://res.cloudinary.com/dc0ytviey/image/upload/v1774961095/IMG-20260329-WA0103_qfh2o8.jpg', price: 75, stock: 180, status: 'active' },
+  { id: 'wl-basic-tshirt-20', name: 'Basic T-Shirt', category: 'tshirts', image: 'https://res.cloudinary.com/dc0ytviey/image/upload/v1774961151/IMG-20260329-WA0089_g9t3m2.jpg', price: 20, stock: 600, status: 'active' },
+  { id: 'wl-graphic-tshirt-25', name: 'Graphic T-Shirt', category: 'tshirts', image: 'https://res.cloudinary.com/dc0ytviey/image/upload/v1774961162/IMG-20260329-WA0091_v1m4k8.jpg', price: 25, stock: 480, status: 'active' },
+  { id: 'wl-classic-hoodie-45', name: 'Pullover Fleece Hoodie', category: 'hoodies', image: 'https://res.cloudinary.com/dc0ytviey/image/upload/v1774960848/IMG-20260329-WA0163_glsfak.jpg', price: 45, stock: 320, status: 'active' },
+  { id: 'wl-sports-jacket-65', name: 'All-Weather Sports Jacket', category: 'jackets', image: 'https://res.cloudinary.com/dc0ytviey/image/upload/v1774961201/IMG-20260329-WA0112_a8b1p9.jpg', price: 65, stock: 150, status: 'active' },
+  { id: 'wl-leather-jacket-120', name: 'Full-Grain Sialkot Leather Jacket', category: 'jackets', image: 'https://res.cloudinary.com/kyjntlkg/image/upload/v1795928357/file_000000004c4082308cacdb15f0698c0e_1.jpg', price: 120, stock: 75, status: 'active' },
+  { id: 'wl-bomber-jacket-85', name: 'Varsity & Bomber Flight Jacket', category: 'jackets', image: 'https://res.cloudinary.com/dc0ytviey/image/upload/v1774961205/IMG-20260329-WA0115_c3d4e5.jpg', price: 85, stock: 90, status: 'active' },
+  { id: 'wl-football-kit-48', name: 'Pro Match Football Jersey & Supporter Kit', category: 'football', image: 'https://res.cloudinary.com/dc0ytviey/image/upload/v1774961251/IMG-20260329-WA0131_f6g7h8.jpg', price: 48, salePrice: 42, stock: 400, status: 'active' },
+  { id: 'wl-basketball-uniform-40', name: 'Elite Sublimated Basketball Uniform', category: 'sportswear', image: 'https://res.cloudinary.com/dc0ytviey/image/upload/v1774961260/IMG-20260329-WA0135_i9j0k1.jpg', price: 40, stock: 500, status: 'active' },
+  { id: 'wl-american-football-35', name: 'Heavy-Duty American Football Jersey', category: 'sportswear', image: 'https://res.cloudinary.com/dc0ytviey/image/upload/v1774961265/IMG-20260329-WA0138_l2m3n4.jpg', price: 35, stock: 350, status: 'active' },
+  { id: 'wl-ice-hockey-42', name: 'Pro Rink Ice Hockey Jersey', category: 'sportswear', image: 'https://res.cloudinary.com/dc0ytviey/image/upload/v1774961270/IMG-20260329-WA0141_o5p6q7.jpg', price: 42, stock: 220, status: 'active' },
+  { id: 'wl-baseball-jersey-35', name: 'Button-Down Pro Baseball Jersey', category: 'sportswear', image: 'https://res.cloudinary.com/dc0ytviey/image/upload/v1774961275/IMG-20260329-WA0144_r8s9t0.jpg', price: 35, stock: 270, status: 'active' },
+  { id: 'wl-embroidered-cap-28', name: '3D Embroidered Structured Cap', category: 'caps', image: 'https://res.cloudinary.com/dc0ytviey/image/upload/v1774961280/IMG-20260329-WA0148_u1v2w3.jpg', price: 28, stock: 420, status: 'active' },
+  { id: 'wl-athletic-shorts-30', name: 'Quick-Dry Performance Shorts', category: 'activewear', image: 'https://res.cloudinary.com/dc0ytviey/image/upload/v1774961285/IMG-20260329-WA0151_x4y5z6.jpg', price: 30, stock: 390, status: 'active' },
+  { id: 'wl-custom-oem-program-95', name: 'Private Label Custom Clothing & OEM Pack', category: 'custom', image: 'https://res.cloudinary.com/dc0ytviey/image/upload/v1774960832/IMG-20260329-WA0166_ok6rhn.jpg', price: 95, stock: 100, status: 'active' },
 ];
 
 const SERVER_SEEDED_MAP = new Map<string, ServerCatalogItem>();
@@ -67,10 +75,16 @@ for (const p of EXPANDED_CATALOG_PRODUCTS) {
   SERVER_SEEDED_MAP.set(p.id, {
     id: p.id,
     name: p.name,
+    category: p.category,
+    description: p.description,
+    image: p.image,
     price: p.price,
     salePrice: p.salePrice,
     stock: p.stock,
     status: p.status,
+    sellerName: p.sellerName,
+    sku: p.sku,
+    createdAt: p.createdAt,
   });
 }
 
@@ -80,6 +94,10 @@ function decodeFirestoreField(field: Record<string, unknown> | undefined): unkno
   if ('doubleValue' in field) return Number(field.doubleValue);
   if ('integerValue' in field) return Number(field.integerValue);
   if ('booleanValue' in field) return Boolean(field.booleanValue);
+  if ('arrayValue' in field && field.arrayValue && typeof field.arrayValue === 'object') {
+    const rawArr = (field.arrayValue as { values?: Array<Record<string, unknown>> }).values || [];
+    return rawArr.map((item) => decodeFirestoreField(item));
+  }
   if ('mapValue' in field && field.mapValue && typeof field.mapValue === 'object') {
     const rawMap = (field.mapValue as { fields?: Record<string, Record<string, unknown>> }).fields || {};
     const out: Record<string, unknown> = {};
@@ -106,6 +124,204 @@ async function fetchPublicFirestoreDoc(docPath: string): Promise<Record<string, 
   } catch {
     return null;
   }
+}
+
+async function fetchPublicFirestoreCollection(
+  collectionName: string,
+  pageSize = 500
+): Promise<Array<Record<string, unknown> & { id: string }>> {
+  if (!FIREBASE_REST_BASE) return [];
+  try {
+    const res = await fetch(`${FIREBASE_REST_BASE}/${encodeURIComponent(collectionName)}?pageSize=${pageSize}`);
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      documents?: Array<{ name?: string; fields?: Record<string, Record<string, unknown>> }>;
+    };
+    if (!Array.isArray(json.documents)) return [];
+    return json.documents
+      .filter((d) => d.fields)
+      .map((d) => {
+        const out: Record<string, unknown> & { id: string } = {
+          id: (d.name || '').split('/').pop() || '',
+        };
+        for (const [k, v] of Object.entries(d.fields || {})) {
+          out[k] = decodeFirestoreField(v);
+        }
+        return out;
+      });
+  } catch {
+    return [];
+  }
+}
+
+function escapeXmlServer(raw: string): string {
+  return (raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function sanitizeCouponCodeServer(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32);
+}
+
+interface ServerCouponEvalResult {
+  valid: boolean;
+  couponCode?: string;
+  discountUsd: number;
+  freeShippingApplied: boolean;
+  stackableWithPoints: boolean;
+  reason?: string;
+}
+
+function evaluateCouponOnServer(
+  couponDoc: Record<string, unknown> | null,
+  validatedItems: Array<{ productId: string; category: string; quantity: number; lineTotal: number }>,
+  subtotal: number,
+  isWholesaleOrder: boolean
+): ServerCouponEvalResult {
+  if (!couponDoc) {
+    return {
+      valid: false,
+      discountUsd: 0,
+      freeShippingApplied: false,
+      stackableWithPoints: false,
+      reason: 'Coupon code not found.',
+    };
+  }
+  const code = String(couponDoc.code || couponDoc.id || '').toUpperCase();
+  if (couponDoc.active !== true) {
+    return {
+      valid: false,
+      discountUsd: 0,
+      freeShippingApplied: false,
+      stackableWithPoints: false,
+      reason: `Coupon ${code} is currently inactive.`,
+    };
+  }
+
+  const nowMs = Date.now();
+  if (typeof couponDoc.startsAt === 'string' && couponDoc.startsAt) {
+    const startMs = Date.parse(couponDoc.startsAt);
+    if (Number.isFinite(startMs) && nowMs < startMs) {
+      return {
+        valid: false,
+        discountUsd: 0,
+        freeShippingApplied: false,
+        stackableWithPoints: false,
+        reason: `Coupon ${code} is not active yet.`,
+      };
+    }
+  }
+  if (typeof couponDoc.expiresAt === 'string' && couponDoc.expiresAt) {
+    const endMs = Date.parse(couponDoc.expiresAt);
+    if (Number.isFinite(endMs) && nowMs > endMs) {
+      return {
+        valid: false,
+        discountUsd: 0,
+        freeShippingApplied: false,
+        stackableWithPoints: false,
+        reason: `Coupon ${code} has expired.`,
+      };
+    }
+  }
+
+  const usageLimitTotal = Number(couponDoc.usageLimitTotal || 0);
+  const usageCount = Number(couponDoc.usageCount || 0);
+  if (usageLimitTotal > 0 && usageCount >= usageLimitTotal) {
+    return {
+      valid: false,
+      discountUsd: 0,
+      freeShippingApplied: false,
+      stackableWithPoints: false,
+      reason: `Coupon ${code} has reached its global usage limit.`,
+    };
+  }
+
+  const totalQty = validatedItems.reduce((acc, i) => acc + i.quantity, 0);
+  if (couponDoc.wholesaleOnly === true && !isWholesaleOrder && totalQty < 10) {
+    return {
+      valid: false,
+      discountUsd: 0,
+      freeShippingApplied: false,
+      stackableWithPoints: false,
+      reason: `Coupon ${code} is valid only for wholesale quantities (10+ pcs).`,
+    };
+  }
+
+  const appCategories = Array.isArray(couponDoc.applicableCategories)
+    ? (couponDoc.applicableCategories as unknown[]).map(String)
+    : [];
+  const appProducts = Array.isArray(couponDoc.applicableProductIds)
+    ? (couponDoc.applicableProductIds as unknown[]).map(String)
+    : [];
+
+  let eligibleSubtotal = 0;
+  for (const item of validatedItems) {
+    const catOk = appCategories.length === 0 || appCategories.includes(item.category);
+    const prodOk = appProducts.length === 0 || appProducts.includes(item.productId);
+    if (catOk && prodOk) {
+      eligibleSubtotal += item.lineTotal;
+    }
+  }
+  eligibleSubtotal = Number(eligibleSubtotal.toFixed(2));
+
+  if ((appCategories.length > 0 || appProducts.length > 0) && eligibleSubtotal <= 0) {
+    return {
+      valid: false,
+      discountUsd: 0,
+      freeShippingApplied: false,
+      stackableWithPoints: false,
+      reason: `Cart items do not match eligible categories/products for ${code}.`,
+    };
+  }
+
+  const minOrderUsd = Number(couponDoc.minOrderUsd || 0);
+  if (subtotal < minOrderUsd) {
+    return {
+      valid: false,
+      discountUsd: 0,
+      freeShippingApplied: false,
+      stackableWithPoints: false,
+      reason: `Minimum order of $${minOrderUsd.toFixed(2)} USD required for ${code}.`,
+    };
+  }
+
+  const discountType = String(couponDoc.discountType || 'percentage');
+  const discountValue = Number(couponDoc.discountValue || 0);
+  const stackableWithPoints = Boolean(couponDoc.stackableWithPoints);
+
+  if (discountType === 'free_shipping') {
+    return {
+      valid: true,
+      couponCode: code,
+      discountUsd: 0,
+      freeShippingApplied: true,
+      stackableWithPoints,
+    };
+  }
+
+  let discountUsd =
+    discountType === 'percentage'
+      ? Number(((eligibleSubtotal * discountValue) / 100).toFixed(2))
+      : Math.min(eligibleSubtotal, discountValue);
+
+  const maxDiscountUsd = Number(couponDoc.maxDiscountUsd || 0);
+  if (discountType === 'percentage' && maxDiscountUsd > 0) {
+    discountUsd = Math.min(discountUsd, maxDiscountUsd);
+  }
+  discountUsd = Number(Math.max(0, Math.min(subtotal, discountUsd)).toFixed(2));
+
+  return {
+    valid: true,
+    couponCode: code,
+    discountUsd,
+    freeShippingApplied: false,
+    stackableWithPoints,
+  };
 }
 
 const ALLOWED_GEMINI_MODELS = new Set([
@@ -595,7 +811,255 @@ async function createApp() {
     }
   });
 
-  // Server-side authoritative order price, shipping threshold, country shipping rate & stock validation
+  // Dynamic SEO Sitemap XML (live Firestore products + sellers + SEO landing pages)
+  app.get('/sitemap.xml', async (_req: Request, res: Response) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const base = 'https://www.wlordmarket.com';
+    const [cloudProducts, cloudSellers] = await Promise.all([
+      fetchPublicFirestoreCollection('products', 1000),
+      fetchPublicFirestoreCollection('sellers', 500),
+    ]);
+
+    const activeSellerMap = new Map<string, Record<string, unknown>>();
+    for (const s of cloudSellers) {
+      if (s.status === 'active') activeSellerMap.set(s.id, s);
+    }
+
+    const staticPaths = [
+      { path: '/', freq: 'daily', prio: '1.0' },
+      { path: '/products', freq: 'daily', prio: '0.9' },
+      { path: '/wholesale', freq: 'weekly', prio: '0.9' },
+      { path: '/custom-manufacturing', freq: 'weekly', prio: '0.9' },
+      { path: '/wholesale-orders', freq: 'weekly', prio: '0.85' },
+      { path: '/wholesale-clothing-manufacturer', freq: 'weekly', prio: '0.85' },
+      { path: '/custom-sportswear-manufacturer', freq: 'weekly', prio: '0.85' },
+      { path: '/custom-football-jerseys', freq: 'weekly', prio: '0.85' },
+      { path: '/wholesale-hoodies', freq: 'weekly', prio: '0.85' },
+      { path: '/custom-t-shirts', freq: 'weekly', prio: '0.85' },
+      { path: '/tracksuits-manufacturer', freq: 'weekly', prio: '0.85' },
+      { path: '/private-label-clothing', freq: 'weekly', prio: '0.85' },
+      { path: '/custom-jackets', freq: 'weekly', prio: '0.85' },
+      { path: '/manufacturers', freq: 'weekly', prio: '0.8' },
+      { path: '/seller-ranking', freq: 'weekly', prio: '0.75' },
+      { path: '/become-a-seller', freq: 'weekly', prio: '0.8' },
+      { path: '/campaigns', freq: 'weekly', prio: '0.8' },
+      { path: '/blog', freq: 'weekly', prio: '0.75' },
+      { path: '/trust-center', freq: 'monthly', prio: '0.75' },
+      { path: '/about-us', freq: 'monthly', prio: '0.65' },
+      { path: '/contact-us', freq: 'monthly', prio: '0.65' },
+      { path: '/shipping-policy', freq: 'monthly', prio: '0.65' },
+      { path: '/refund-policy', freq: 'monthly', prio: '0.6' },
+      { path: '/privacy-policy', freq: 'monthly', prio: '0.55' },
+      { path: '/terms', freq: 'monthly', prio: '0.55' },
+      { path: '/faq', freq: 'monthly', prio: '0.65' },
+    ];
+
+    const urlEntries = staticPaths.map(
+      (u) => `  <url>
+    <loc>${escapeXmlServer(`${base}${u.path}`)}</loc>
+    <lastmod>${today}</lastmod>
+    <changefreq>${u.freq}</changefreq>
+    <priority>${u.prio}</priority>
+  </url>`
+    );
+
+    const productSource: ServerCatalogItem[] =
+      cloudProducts.length > 0
+        ? cloudProducts
+            .filter(
+              (p) =>
+                p.status === 'active' &&
+                p.approvalStatus !== 'pending' &&
+                p.approvalStatus !== 'rejected' &&
+                (activeSellerMap.size === 0 ||
+                  activeSellerMap.has(String(p.sellerId || '')) ||
+                  p.sellerId === 'wlord-official')
+            )
+            .map((p) => ({
+              id: p.id,
+              name: String(p.name || ''),
+              category: String(p.category || 'apparel'),
+              price: Number(p.price || 0),
+              stock: Number(p.stock || 0),
+              updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : undefined,
+              createdAt: typeof p.createdAt === 'string' ? p.createdAt : undefined,
+            }))
+        : Array.from(SERVER_SEEDED_MAP.values());
+
+    for (const p of productSource) {
+      const lm = (p.updatedAt || p.createdAt || today).slice(0, 10);
+      urlEntries.push(`  <url>
+    <loc>${escapeXmlServer(`${base}/products/${encodeURIComponent(p.id)}`)}</loc>
+    <lastmod>${escapeXmlServer(lm)}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>`);
+    }
+
+    for (const s of activeSellerMap.values()) {
+      const showName = typeof s.showName === 'string' ? s.showName : '';
+      if (!showName) continue;
+      const lm = String(s.updatedAt || s.createdAt || today).slice(0, 10);
+      urlEntries.push(`  <url>
+    <loc>${escapeXmlServer(`${base}/seller/${encodeURIComponent(showName)}`)}</loc>
+    <lastmod>${escapeXmlServer(lm)}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>`);
+    }
+
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=1800');
+    res.send(`<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urlEntries.join('\n')}
+</urlset>`);
+  });
+
+  app.get('/robots.txt', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.send(
+      [
+        'User-agent: *',
+        'Allow: /',
+        'Disallow: /admin',
+        'Disallow: /seller-panel',
+        'Disallow: /account',
+        'Disallow: /cart',
+        'Disallow: /seller-login',
+        '',
+        'Sitemap: https://www.wlordmarket.com/sitemap.xml',
+      ].join('\n')
+    );
+  });
+
+  // Google Merchant Center dynamic RSS XML feed
+  app.get('/api/feed/google-merchant.xml', async (_req: Request, res: Response) => {
+    const cloudProducts = await fetchPublicFirestoreCollection('products', 1000);
+    const itemsList: ServerCatalogItem[] =
+      cloudProducts.length > 0
+        ? cloudProducts
+            .filter(
+              (p) =>
+                p.status === 'active' &&
+                p.approvalStatus !== 'pending' &&
+                p.approvalStatus !== 'rejected'
+            )
+            .map((p) => ({
+              id: p.id,
+              name: String(p.name || ''),
+              category: String(p.category || 'apparel'),
+              description: typeof p.description === 'string' ? p.description : undefined,
+              image: typeof p.image === 'string' ? p.image : undefined,
+              price: Number(p.price || 0),
+              salePrice: typeof p.salePrice === 'number' ? p.salePrice : undefined,
+              stock: Number(p.stock || 0),
+              sellerName: typeof p.sellerName === 'string' ? p.sellerName : 'W LORD MARKET',
+              sku: typeof p.sku === 'string' ? p.sku : p.id,
+            }))
+        : Array.from(SERVER_SEEDED_MAP.values());
+
+    const itemsXml = itemsList
+      .map((p) => {
+        const effectivePrice =
+          typeof p.salePrice === 'number' && p.salePrice > 0 && p.salePrice < p.price
+            ? p.salePrice
+            : p.price;
+        const imgUrl = p.image || 'https://res.cloudinary.com/kyjntlkg/image/upload/v1795928357/file_000000004c4082308cacdb15f0698c0e_1.jpg';
+        const link = `https://www.wlordmarket.com/products/${encodeURIComponent(p.id)}`;
+        return `    <item>
+      <g:id>${escapeXmlServer(p.sku || p.id)}</g:id>
+      <g:title>${escapeXmlServer(p.name)}</g:title>
+      <g:description>${escapeXmlServer(p.description || `${p.name} crafted in Sialkot, Pakistan.`)}</g:description>
+      <g:link>${escapeXmlServer(link)}</g:link>
+      <g:image_link>${escapeXmlServer(imgUrl)}</g:image_link>
+      <g:condition>new</g:condition>
+      <g:availability>${p.stock > 0 ? 'in_stock' : 'out_of_stock'}</g:availability>
+      <g:price>${effectivePrice.toFixed(2)} USD</g:price>
+      <g:brand>${escapeXmlServer(p.sellerName || 'W LORD MARKET')}</g:brand>
+      <g:product_type>${escapeXmlServer(p.category)}</g:product_type>
+      <g:google_product_category>Apparel &amp; Accessories</g:google_product_category>
+    </item>`;
+      })
+      .join('\n');
+
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=1800');
+    res.send(`<?xml version="1.0" encoding="UTF-8"?>
+<rss xmlns:g="http://base.google.com/ns/1.0" version="2.0">
+  <channel>
+    <title>W LORD MARKET International Product Feed</title>
+    <link>https://www.wlordmarket.com</link>
+    <description>Factory-direct clothing, leatherwear, and custom sportswear from Sialkot, Pakistan.</description>
+${itemsXml}
+  </channel>
+</rss>`);
+  });
+
+  // Authoritative backend coupon validation endpoint
+  app.post('/api/coupons/validate', async (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    if (isRateLimited(ip)) {
+      res.status(429).json({ valid: false, message: 'Too many coupon checks. Wait a moment.' });
+      return;
+    }
+
+    const body = req.body as {
+      couponCode?: string;
+      isWholesaleOrder?: boolean;
+      items?: Array<{ productId?: string; category?: string; quantity?: number; lineTotal?: number }>;
+      subtotal?: number;
+    };
+
+    const code = sanitizeCouponCodeServer(body?.couponCode);
+    if (!code || code.length < 3) {
+      res.status(400).json({ valid: false, message: 'Enter a valid coupon code (3-32 characters).' });
+      return;
+    }
+
+    const couponDoc = await fetchPublicFirestoreDoc(`coupons/${encodeURIComponent(code)}`);
+    const items = Array.isArray(body?.items)
+      ? body.items.map((i) => ({
+          productId: String(i.productId || ''),
+          category: String(i.category || ''),
+          quantity: Math.max(1, Math.floor(Number(i.quantity || 1))),
+          lineTotal: Math.max(0, Number(i.lineTotal || 0)),
+        }))
+      : [];
+    const subtotal =
+      typeof body?.subtotal === 'number' && body.subtotal >= 0
+        ? body.subtotal
+        : items.reduce((acc, i) => acc + i.lineTotal, 0);
+
+    const evalRes = evaluateCouponOnServer(
+      couponDoc,
+      items,
+      Number(subtotal.toFixed(2)),
+      Boolean(body?.isWholesaleOrder)
+    );
+    if (!evalRes.valid) {
+      res.status(200).json({
+        valid: false,
+        discountUsd: 0,
+        freeShippingApplied: false,
+        message: evalRes.reason || 'Coupon is not valid.',
+      });
+      return;
+    }
+
+    res.json({
+      valid: true,
+      couponCode: evalRes.couponCode,
+      discountUsd: evalRes.discountUsd,
+      freeShippingApplied: evalRes.freeShippingApplied,
+      stackableWithPoints: evalRes.stackableWithPoints,
+      message: evalRes.freeShippingApplied
+        ? `Coupon ${evalRes.couponCode} applied: Free International Shipping.`
+        : `Coupon ${evalRes.couponCode} applied: -$${evalRes.discountUsd.toFixed(2)} USD.`,
+    });
+  });
+
+  // Server-side authoritative order price, coupon discount, points cap, shipping threshold & stock validation
   app.post('/api/orders/validate', async (req: Request, res: Response) => {
     const ip = getClientIp(req);
     if (isRateLimited(ip)) {
@@ -605,7 +1069,9 @@ async function createApp() {
 
     const body = req.body as {
       country?: string;
-      discountAmount?: number;
+      couponCode?: string;
+      pointsToRedeem?: number;
+      isWholesaleOrder?: boolean;
       items?: Array<{ productId?: string; quantity?: number; unitPrice?: number; name?: string }>;
     };
 
@@ -636,9 +1102,15 @@ async function createApp() {
         ? (settingsDoc.countryShippingRates as Record<string, number>)
         : DEFAULT_SERVER_COUNTRY_RATES;
 
+    const loyaltyCfg =
+      settingsDoc?.loyaltyConfig && typeof settingsDoc.loyaltyConfig === 'object'
+        ? (settingsDoc.loyaltyConfig as Record<string, unknown>)
+        : null;
+
     let subtotal = 0;
     const validatedItems: Array<{
       productId: string;
+      category: string;
       name: string;
       quantity: number;
       unitPrice: number;
@@ -663,6 +1135,7 @@ async function createApp() {
         ? {
             id: productId,
             name: String(liveDoc.name || fallback?.name || rawItem.name || productId),
+            category: String(liveDoc.category || fallback?.category || 'apparel'),
             price: Number(liveDoc.price),
             salePrice: typeof liveDoc.salePrice === 'number' ? liveDoc.salePrice : undefined,
             stock: Number(liveDoc.stock ?? 0),
@@ -705,6 +1178,7 @@ async function createApp() {
       subtotal = Number((subtotal + lineTotal).toFixed(2));
       validatedItems.push({
         productId,
+        category: catalogSource.category,
         name: catalogSource.name,
         quantity: qty,
         unitPrice: authoritativeUnit,
@@ -712,11 +1186,62 @@ async function createApp() {
       });
     }
 
-    const discount = 0; // Server ignores arbitrary client-submitted discount until coupon table is enabled
+    // 1. Validate coupon if supplied
+    let couponDiscount = 0;
+    let appliedCouponCode = '';
+    let freeShippingFromCoupon = false;
+    let couponAllowsPointsStack = false;
+    const requestedCode = sanitizeCouponCodeServer(body.couponCode);
+
+    if (requestedCode) {
+      const couponDoc = await fetchPublicFirestoreDoc(`coupons/${encodeURIComponent(requestedCode)}`);
+      const couponEval = evaluateCouponOnServer(
+        couponDoc,
+        validatedItems,
+        subtotal,
+        Boolean(body.isWholesaleOrder)
+      );
+      if (!couponEval.valid) {
+        res.status(400).json({
+          valid: false,
+          message: couponEval.reason || `Coupon ${requestedCode} could not be applied.`,
+        });
+        return;
+      }
+      couponDiscount = couponEval.discountUsd;
+      appliedCouponCode = couponEval.couponCode || requestedCode;
+      freeShippingFromCoupon = couponEval.freeShippingApplied;
+      couponAllowsPointsStack = couponEval.stackableWithPoints;
+    }
+
+    const subtotalAfterCoupon = Math.max(0, Number((subtotal - couponDiscount).toFixed(2)));
+
+    // 2. Bound loyalty points redemption according to MarketplaceSettings loyaltyConfig
+    let pointsRedeemed = 0;
+    let pointsDiscount = 0;
+    const requestedPoints = Math.max(0, Math.floor(Number(body.pointsToRedeem || 0)));
+    if (requestedPoints > 0) {
+      const loyaltyEnabled = loyaltyCfg ? loyaltyCfg.enabled !== false : true;
+      const allowStackingGlobal = loyaltyCfg ? Boolean(loyaltyCfg.allowCouponAndPointsStacking) : false;
+      if (loyaltyEnabled && (!appliedCouponCode || allowStackingGlobal || couponAllowsPointsStack)) {
+        const minPoints = Number(loyaltyCfg?.minPointsToRedeem || 50);
+        const usdPerPoint = Number(loyaltyCfg?.usdValuePerPoint || 0.05);
+        const maxPct = Number(loyaltyCfg?.maxRedeemPercentOfSubtotal || 20);
+        const maxUsd = Number(loyaltyCfg?.maxRedeemUsdPerOrder || 50);
+        if (requestedPoints >= minPoints) {
+          const capUsd = Math.min((subtotalAfterCoupon * maxPct) / 100, maxUsd);
+          const maxPtsByCap = Math.floor(capUsd / Math.max(0.001, usdPerPoint));
+          pointsRedeemed = Math.min(requestedPoints, maxPtsByCap);
+          pointsDiscount = Number(Math.min(subtotalAfterCoupon, pointsRedeemed * usdPerPoint).toFixed(2));
+        }
+      }
+    }
+
+    const discount = Number((couponDiscount + pointsDiscount).toFixed(2));
     const discountedSubtotal = Math.max(0, Number((subtotal - discount).toFixed(2)));
 
     let shippingCost = 0;
-    if (discountedSubtotal > 0 && discountedSubtotal < freeShippingThreshold) {
+    if (!freeShippingFromCoupon && discountedSubtotal > 0 && discountedSubtotal < freeShippingThreshold) {
       const cleanCountry = (body.country || '').trim().toLowerCase();
       let matchedCountryFee: number | null = null;
       if (cleanCountry) {
@@ -738,6 +1263,10 @@ async function createApp() {
       freeShippingThreshold,
       items: validatedItems,
       subtotal,
+      couponCode: appliedCouponCode || undefined,
+      couponDiscount,
+      pointsRedeemed,
+      pointsDiscount,
       discount,
       shippingCost,
       total,

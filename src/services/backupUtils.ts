@@ -15,16 +15,27 @@ import {
   SEEDED_SELLERS,
 } from '../data/catalog';
 import {
+  AbandonedCart,
   AdminAuditLog,
   AnalyticsEvent,
   BlogPost,
+  Coupon,
+  CouponRedemption,
   CustomerProfile,
   Inquiry,
+  LoyaltyAccount,
+  ManufacturingRequest,
   MarketplaceSettings,
   Order,
   OrderTracking,
+  PointTransaction,
   Product,
+  PromotionCampaign,
+  QualityInspection,
+  ReferralRecord,
   Review,
+  ReviewReport,
+  SecurityEvent,
   Seller,
   SellerOrder,
   SellerPayout,
@@ -100,6 +111,17 @@ export interface MarketplaceDatabaseBackup {
     inquiries: number;
     analytics: number;
     adminAuditLogs?: number;
+    manufacturingRequests?: number;
+    qualityInspections?: number;
+    reviewReports?: number;
+    securityEvents?: number;
+    coupons?: number;
+    couponRedemptions?: number;
+    loyaltyAccounts?: number;
+    pointTransactions?: number;
+    referrals?: number;
+    promotions?: number;
+    abandonedCarts?: number;
     blogPosts: number;
     faqItems: number;
   };
@@ -117,6 +139,17 @@ export interface MarketplaceDatabaseBackup {
     inquiries: Inquiry[];
     analytics: AnalyticsEvent[];
     adminAuditLogs?: AdminAuditLog[];
+    manufacturingRequests?: ManufacturingRequest[];
+    qualityInspections?: QualityInspection[];
+    reviewReports?: ReviewReport[];
+    securityEvents?: SecurityEvent[];
+    coupons?: Coupon[];
+    couponRedemptions?: CouponRedemption[];
+    loyaltyAccounts?: LoyaltyAccount[];
+    pointTransactions?: PointTransaction[];
+    referrals?: ReferralRecord[];
+    promotions?: PromotionCampaign[];
+    abandonedCarts?: AbandonedCart[];
     settings: MarketplaceSettings;
     blogPosts: BlogPost[];
     faqItems: FaqSnapshot[];
@@ -161,6 +194,12 @@ export interface BackupRestoreReport {
     reviews: number;
     inquiries: number;
     analytics: number;
+    manufacturingRequests: number;
+    qualityInspections: number;
+    coupons: number;
+    promotions: number;
+    loyaltyAccounts: number;
+    referrals: number;
     settings: number;
   };
   skippedExistingAppendOnly: number;
@@ -212,6 +251,9 @@ const PRODUCT_RULE_KEYS = new Set<keyof Product>([
   'ratingCount',
   'seoTitle',
   'seoDescription',
+  'seoKeywords',
+  'seoImageAlt',
+  'manufacturerBrand',
   'tags',
   'createdAt',
   'updatedAt',
@@ -234,7 +276,16 @@ const SELLER_RULE_KEYS = new Set<keyof Seller>([
   'minOrderQtyDefault',
   'customManufacturingOffered',
   'customizationCapabilities',
+  'manufacturerVerified',
+  'manufacturingSpecialties',
+  'verifiedProductionCapacity',
+  'manufacturingCertifications',
   'status',
+  'verificationLevel',
+  'verificationHistory',
+  'verifiedAt',
+  'verifiedByAdmin',
+  'suspensionReason',
   'tier',
   'isGoldSeller',
   'rank',
@@ -273,12 +324,40 @@ const ORDER_RULE_KEYS = new Set<keyof Order>([
   'items',
   'subtotal',
   'shippingCost',
+  'discount',
+  'couponCode',
+  'couponDiscount',
+  'pointsRedeemed',
+  'pointsDiscount',
+  'pointsEarned',
+  'pointsReversed',
+  'referralCodeUsed',
+  'firstOrderDiscountApplied',
+  'discountDetails',
   'total',
   'currencyCode',
   'orderStatus',
   'paymentStatus',
+  'paymentMethod',
+  'paymentReference',
+  'paymentProofUrl',
+  'paymentProofNote',
+  'paymentSubmittedAt',
+  'paymentVerifiedAt',
+  'paymentVerifiedBy',
   'paymentInstructions',
   'paymentLink',
+  'shippingCarrier',
+  'trackingNumber',
+  'trackingUrl',
+  'dispatchedAt',
+  'shippingNotes',
+  'shippingExpense',
+  'refundAmount',
+  'statusHistory',
+  'fraudScore',
+  'fraudFlags',
+  'flaggedForReview',
   'internalNotes',
   'emailNotificationStatus',
   'whatsappNotificationStatus',
@@ -295,6 +374,10 @@ const ORDER_TRACKING_RULE_KEYS = new Set<keyof OrderTracking>([
   'total',
   'currencyCode',
   'destinationSummary',
+  'shippingCarrier',
+  'trackingNumber',
+  'trackingUrl',
+  'dispatchedAt',
   'updatedAt',
 ]);
 
@@ -353,11 +436,19 @@ const CUSTOMER_RULE_KEYS = new Set<keyof CustomerProfile>([
 const REVIEW_RULE_KEYS = new Set<keyof Review>([
   'id',
   'productId',
+  'orderId',
+  'reviewKey',
   'authorUid',
   'authorName',
   'rating',
   'comment',
+  'photos',
   'verifiedPurchase',
+  'moderationStatus',
+  'moderationNote',
+  'moderatedAt',
+  'moderatedBy',
+  'reportCount',
   'createdAt',
 ]);
 
@@ -457,6 +548,17 @@ export async function exportFullFirestoreBackup(options: {
     inquiriesSnap,
     analyticsSnap,
     auditLogsSnap,
+    manufacturingSnap,
+    qcSnap,
+    reviewReportsSnap,
+    securityEventsSnap,
+    couponsSnap,
+    couponRedemptionsSnap,
+    loyaltySnap,
+    pointTxSnap,
+    referralsSnap,
+    promotionsSnap,
+    abandonedCartsSnap,
     settingsSnap,
   ] = await Promise.all([
     getDocs(collection(db, 'products')),
@@ -469,6 +571,17 @@ export async function exportFullFirestoreBackup(options: {
     getDocs(collection(db, 'inquiries')),
     getDocs(collection(db, 'analytics')),
     getDocs(collection(db, 'adminAuditLogs')),
+    getDocs(collection(db, 'manufacturingRequests')),
+    getDocs(collection(db, 'qualityInspections')),
+    getDocs(collection(db, 'reviewReports')),
+    getDocs(collection(db, 'securityEvents')),
+    getDocs(collection(db, 'coupons')),
+    getDocs(collection(db, 'couponRedemptions')),
+    getDocs(collection(db, 'loyaltyAccounts')),
+    getDocs(collection(db, 'pointTransactions')),
+    getDocs(collection(db, 'referrals')),
+    getDocs(collection(db, 'promotions')),
+    getDocs(collection(db, 'abandonedCarts')),
     getDoc(doc(db, 'settings', 'marketplace')),
   ]);
 
@@ -489,6 +602,35 @@ export async function exportFullFirestoreBackup(options: {
   );
   const adminAuditLogs = auditLogsSnap.docs.map(
     (d) => ({ ...d.data(), id: d.id } as AdminAuditLog)
+  );
+  const manufacturingRequests = manufacturingSnap.docs.map(
+    (d) => ({ ...d.data(), id: d.id } as ManufacturingRequest)
+  );
+  const qualityInspections = qcSnap.docs.map(
+    (d) => ({ ...d.data(), id: d.id } as QualityInspection)
+  );
+  const reviewReports = reviewReportsSnap.docs.map(
+    (d) => ({ ...d.data(), id: d.id } as ReviewReport)
+  );
+  const securityEvents = securityEventsSnap.docs.map(
+    (d) => ({ ...d.data(), id: d.id } as SecurityEvent)
+  );
+  const coupons = couponsSnap.docs.map((d) => ({ ...d.data(), id: d.id, code: d.id } as Coupon));
+  const couponRedemptions = couponRedemptionsSnap.docs.map(
+    (d) => ({ ...d.data(), id: d.id } as CouponRedemption)
+  );
+  const loyaltyAccounts = loyaltySnap.docs.map(
+    (d) => ({ ...d.data(), uid: d.id } as LoyaltyAccount)
+  );
+  const pointTransactions = pointTxSnap.docs.map(
+    (d) => ({ ...d.data(), id: d.id } as PointTransaction)
+  );
+  const referrals = referralsSnap.docs.map((d) => ({ ...d.data(), id: d.id } as ReferralRecord));
+  const promotions = promotionsSnap.docs.map(
+    (d) => ({ ...d.data(), id: d.id } as PromotionCampaign)
+  );
+  const abandonedCarts = abandonedCartsSnap.docs.map(
+    (d) => ({ ...d.data(), uid: d.id } as AbandonedCart)
   );
 
   const settingsData = settingsSnap.exists()
@@ -573,6 +715,17 @@ export async function exportFullFirestoreBackup(options: {
       inquiries: inquiries.length,
       analytics: analytics.length,
       adminAuditLogs: adminAuditLogs.length,
+      manufacturingRequests: manufacturingRequests.length,
+      qualityInspections: qualityInspections.length,
+      reviewReports: reviewReports.length,
+      securityEvents: securityEvents.length,
+      coupons: coupons.length,
+      couponRedemptions: couponRedemptions.length,
+      loyaltyAccounts: loyaltyAccounts.length,
+      pointTransactions: pointTransactions.length,
+      referrals: referrals.length,
+      promotions: promotions.length,
+      abandonedCarts: abandonedCarts.length,
       blogPosts: BLOG_POSTS.length,
       faqItems: FAQ_ITEMS.length,
     },
@@ -590,6 +743,17 @@ export async function exportFullFirestoreBackup(options: {
       inquiries,
       analytics,
       adminAuditLogs,
+      manufacturingRequests,
+      qualityInspections,
+      reviewReports,
+      securityEvents,
+      coupons,
+      couponRedemptions,
+      loyaltyAccounts,
+      pointTransactions,
+      referrals,
+      promotions,
+      abandonedCarts,
       settings: settingsData,
       blogPosts: BLOG_POSTS,
       faqItems: FAQ_ITEMS,
@@ -756,6 +920,12 @@ export function verifyBackupArchive(rawJson: string): BackupVerificationReport {
     reviews.length +
     inquiries.length +
     analytics.length +
+    (Array.isArray(cols.manufacturingRequests) ? cols.manufacturingRequests.length : 0) +
+    (Array.isArray(cols.qualityInspections) ? cols.qualityInspections.length : 0) +
+    (Array.isArray(cols.coupons) ? cols.coupons.length : 0) +
+    (Array.isArray(cols.promotions) ? cols.promotions.length : 0) +
+    (Array.isArray(cols.loyaltyAccounts) ? cols.loyaltyAccounts.length : 0) +
+    (Array.isArray(cols.referrals) ? cols.referrals.length : 0) +
     1;
 
   return {
@@ -822,6 +992,12 @@ export async function restoreBackupToFirestore(
     reviews: 0,
     inquiries: 0,
     analytics: 0,
+    manufacturingRequests: 0,
+    qualityInspections: 0,
+    coupons: 0,
+    promotions: 0,
+    loyaltyAccounts: 0,
+    referrals: 0,
     settings: 0,
   };
 
@@ -959,7 +1135,64 @@ export async function restoreBackupToFirestore(
     counts.settings = 1;
   }
 
-  // 8. Append-only collections (inquiries + optional analytics):
+  // 8. Prompt 8/11 collections (non-destructive merge)
+  for (const mfg of archive.collections.manufacturingRequests || []) {
+    const id = sanitizeId(mfg.id);
+    if (!id || !VALID_ID_REGEX.test(id)) continue;
+    operations.push((b) => b.set(doc(db, 'manufacturingRequests', id), { ...mfg, id }, { merge: true }));
+    counts.manufacturingRequests++;
+  }
+
+  for (const qc of archive.collections.qualityInspections || []) {
+    const id = sanitizeId(qc.id);
+    if (!id || !VALID_ID_REGEX.test(id)) continue;
+    operations.push((b) => b.set(doc(db, 'qualityInspections', id), { ...qc, id }, { merge: true }));
+    counts.qualityInspections++;
+  }
+
+  for (const coupon of archive.collections.coupons || []) {
+    const code = sanitizeId(coupon.id || coupon.code);
+    if (!code || !VALID_ID_REGEX.test(code)) continue;
+    operations.push((b) => b.set(doc(db, 'coupons', code), { ...coupon, id: code, code }, { merge: true }));
+    counts.coupons++;
+  }
+
+  for (const promo of archive.collections.promotions || []) {
+    const id = sanitizeId(promo.id);
+    if (!id || !VALID_ID_REGEX.test(id)) continue;
+    operations.push((b) => b.set(doc(db, 'promotions', id), { ...promo, id }, { merge: true }));
+    counts.promotions++;
+  }
+
+  for (const loyalty of archive.collections.loyaltyAccounts || []) {
+    const uid = sanitizeId(loyalty.uid);
+    if (!uid || !VALID_ID_REGEX.test(uid)) continue;
+    operations.push((b) => b.set(doc(db, 'loyaltyAccounts', uid), { ...loyalty, uid }, { merge: true }));
+    if (loyalty.referralCode && VALID_ID_REGEX.test(loyalty.referralCode)) {
+      operations.push((b) =>
+        b.set(
+          doc(db, 'referralCodes', loyalty.referralCode),
+          {
+            code: loyalty.referralCode,
+            referrerUid: uid,
+            active: true,
+            createdAt: loyalty.updatedAt || new Date().toISOString(),
+          },
+          { merge: true }
+        )
+      );
+    }
+    counts.loyaltyAccounts++;
+  }
+
+  for (const refRec of archive.collections.referrals || []) {
+    const id = sanitizeId(refRec.id);
+    if (!id || !VALID_ID_REGEX.test(id)) continue;
+    operations.push((b) => b.set(doc(db, 'referrals', id), { ...refRec, id }, { merge: true }));
+    counts.referrals++;
+  }
+
+  // 9. Append-only collections (inquiries + optional analytics):
   // firestore.rules enforces `allow update: if false`, so only create missing IDs.
   let skippedExistingAppendOnly = 0;
 

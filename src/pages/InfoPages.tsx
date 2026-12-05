@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Mail, MapPin, MessageCircle } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { FAQ_ITEMS, STUDIO_MEDIA } from '../data/catalog';
+import { DEFAULT_TRUST_PAGES } from '../services/securityUtils';
 import ProductImage from '../components/ProductImage';
 import SEO from '../components/SEO';
 
@@ -217,6 +218,7 @@ export const FAQ: React.FC = () => (
 
 export const ShippingPolicy: React.FC = () => {
   const { settings, formatPrice } = useStore();
+  const policyText = settings.trustPages?.shippingPolicyText || DEFAULT_TRUST_PAGES.shippingPolicyText;
   return (
     <div className="bg-white py-12 px-4">
       <SEO
@@ -228,69 +230,74 @@ export const ShippingPolicy: React.FC = () => {
         <h1 className="font-display text-4xl font-extrabold uppercase tracking-tight text-[#0D0F12]">
           International Shipping Policy
         </h1>
-        <p>
-          W LORD MARKET ships worldwide from Sialkot, Pakistan to the United States, United Kingdom, European Union, Middle East, Canada, and Australia via tracked international express air couriers (DHL / FedEx).
-        </p>
+        <p>{policyText}</p>
         <p>
           <strong>Free Shipping Rule:</strong> Orders with a merchandise subtotal equal to or above{' '}
           <strong>{formatPrice(settings.freeShippingThreshold)}</strong> qualify automatically for Free International Shipping. Orders below this threshold carry a transparent flat fee of{' '}
           <strong>{formatPrice(settings.standardShippingFee)}</strong>.
         </p>
-        <p>
-          <strong>Dispatch Windows:</strong> Ready-stock garments typically dispatch within 2–4 business days after Admin review and payment confirmation; custom sublimated uniforms and private-label runs dispatch within 10–14 business days.
-        </p>
+        <Link to="/trust-center" className="inline-block text-xs font-bold uppercase text-[#1D4ED8] underline">
+          Visit Customer Trust Center →
+        </Link>
       </div>
     </div>
   );
 };
 
-export const RefundPolicy: React.FC = () => (
-  <div className="bg-white py-12 px-4">
-    <SEO title="Refund & Return Policy — W LORD MARKET" canonicalPath="/refund-policy" />
-    <div className="max-w-3xl mx-auto space-y-5 text-sm text-gray-700 leading-relaxed">
-      <h1 className="font-display text-4xl font-extrabold uppercase tracking-tight text-[#0D0F12]">
-        Refund &amp; Return Policy
-      </h1>
-      <p>
-        Standard retail garments showing transit damage or manufacturing defects may be reported within 14 days of delivery with clear photographs and your Order ID for replacement or refund review.
-      </p>
-      <p>
-        Custom teamwear featuring personalized player names, squad numbers, or private-label woven tags is produced specifically to client approval and is eligible for remake/refund if defective or mismatched against the approved tech pack.
-      </p>
+export const RefundPolicy: React.FC = () => {
+  const { settings } = useStore();
+  const policyText =
+    settings.trustPages?.returnsRefundPolicyText || DEFAULT_TRUST_PAGES.returnsRefundPolicyText;
+  return (
+    <div className="bg-white py-12 px-4">
+      <SEO title="Refund & Return Policy — W LORD MARKET" canonicalPath="/refund-policy" />
+      <div className="max-w-3xl mx-auto space-y-5 text-sm text-gray-700 leading-relaxed">
+        <h1 className="font-display text-4xl font-extrabold uppercase tracking-tight text-[#0D0F12]">
+          Refund &amp; Return Policy
+        </h1>
+        <p>{policyText}</p>
+        <Link to="/trust-center" className="inline-block text-xs font-bold uppercase text-[#1D4ED8] underline">
+          Visit Customer Trust Center →
+        </Link>
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
-export const Terms: React.FC = () => (
-  <div className="bg-white py-12 px-4">
-    <SEO title="Terms & Conditions — W LORD MARKET" canonicalPath="/terms" />
-    <div className="max-w-3xl mx-auto space-y-5 text-sm text-gray-700 leading-relaxed">
-      <h1 className="font-display text-4xl font-extrabold uppercase tracking-tight text-[#0D0F12]">
-        Terms &amp; Conditions
-      </h1>
-      <p>
-        By placing an order or registering a seller store on W LORD MARKET (https://www.wlordmarket.com), you agree to accurate checkout and compliance with international customs import regulations applicable in your destination country.
-      </p>
-      <p>
-        All marketplace orders undergo Admin verification prior to official payment capture to confirm factory inventory and export dispatch availability.
-      </p>
+export const Terms: React.FC = () => {
+  const { settings } = useStore();
+  const policyText = settings.trustPages?.termsConditionsText || DEFAULT_TRUST_PAGES.termsConditionsText;
+  return (
+    <div className="bg-white py-12 px-4">
+      <SEO title="Terms & Conditions — W LORD MARKET" canonicalPath="/terms" />
+      <div className="max-w-3xl mx-auto space-y-5 text-sm text-gray-700 leading-relaxed">
+        <h1 className="font-display text-4xl font-extrabold uppercase tracking-tight text-[#0D0F12]">
+          Terms &amp; Conditions
+        </h1>
+        <p>{policyText}</p>
+        <Link to="/trust-center" className="inline-block text-xs font-bold uppercase text-[#1D4ED8] underline">
+          Visit Customer Trust Center →
+        </Link>
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
-export const PrivacyPolicy: React.FC = () => (
-  <div className="bg-white py-12 px-4">
-    <SEO title="Privacy Policy — W LORD MARKET" canonicalPath="/privacy-policy" />
-    <div className="max-w-3xl mx-auto space-y-5 text-sm text-gray-700 leading-relaxed">
-      <h1 className="font-display text-4xl font-extrabold uppercase tracking-tight text-[#0D0F12]">
-        Privacy Policy
-      </h1>
-      <p>
-        W LORD MARKET isolates customer contact details, delivery addresses, and order records behind authenticated Cloud Firestore access controls. Third-party marketplace sellers receive only order line items and fulfillment destinations unless customer email visibility is explicitly authorized.
-      </p>
-      <p>
-        Public order status lookup verifies requests via cryptographic SHA-256 email hashing without exposing private account information.
-      </p>
+export const PrivacyPolicy: React.FC = () => {
+  const { settings } = useStore();
+  const policyText = settings.trustPages?.privacyPolicyText || DEFAULT_TRUST_PAGES.privacyPolicyText;
+  return (
+    <div className="bg-white py-12 px-4">
+      <SEO title="Privacy Policy — W LORD MARKET" canonicalPath="/privacy-policy" />
+      <div className="max-w-3xl mx-auto space-y-5 text-sm text-gray-700 leading-relaxed">
+        <h1 className="font-display text-4xl font-extrabold uppercase tracking-tight text-[#0D0F12]">
+          Privacy Policy
+        </h1>
+        <p>{policyText}</p>
+        <Link to="/trust-center" className="inline-block text-xs font-bold uppercase text-[#1D4ED8] underline">
+          Visit Customer Trust Center →
+        </Link>
+      </div>
     </div>
-  </div>
-);
+  );
+};

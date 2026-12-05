@@ -22,6 +22,11 @@ import { CATEGORIES } from '../data/catalog';
 import { getSellerTierLabel } from '../services/commissionUtils';
 import { OrderStatus, Product, SellerPrivate } from '../types/marketplace';
 import { sanitizeSafeUrl } from '../services/authUtils';
+import {
+  ALLOWED_QC_PHOTO_EXTENSIONS,
+  validateManufacturingFileMetadata,
+} from '../services/uploadUtils';
+import { resolveSellerVerificationLevel } from '../services/securityUtils';
 import ProductImage from '../components/ProductImage';
 import { SellerManufacturingPanel } from '../components/SellerManufacturingPanel';
 import SEO from '../components/SEO';
@@ -63,6 +68,7 @@ export const SellerPanel: React.FC = () => {
     updateSellerProfile,
     touchSellerLastActive,
     manufacturingRequests,
+    logSecurityEvent,
   } = useStore();
 
   const mySeller = sellers.find((s) => user && s.ownerUid === user.uid);
@@ -242,7 +248,28 @@ export const SellerPanel: React.FC = () => {
 
   const handleCloudinaryUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !CLOUDINARY_CLOUD_NAME || !CLOUDINARY_UPLOAD_PRESET) return;
+    if (!file) return;
+
+    const metaCheck = validateManufacturingFileMetadata(
+      { name: file.name, type: file.type, size: file.size },
+      undefined,
+      ALLOWED_QC_PHOTO_EXTENSIONS
+    );
+    if (!metaCheck.valid) {
+      setProductError(metaCheck.error || 'Unsupported or unsafe image file.');
+      void logSecurityEvent({
+        eventType: 'blocked_file_upload',
+        severity: 'medium',
+        summary: `Seller product upload rejected: ${metaCheck.error || file.name}`,
+        targetType: 'seller',
+        targetId: mySeller.id,
+        metadataSummary: `${file.name} (${file.type || 'unknown'}, ${file.size} bytes)`,
+      });
+      e.target.value = '';
+      return;
+    }
+
+    if (!CLOUDINARY_CLOUD_NAME || !CLOUDINARY_UPLOAD_PRESET) return;
     setUploadingImage(true);
     setProductError('');
     try {
@@ -458,7 +485,11 @@ export const SellerPanel: React.FC = () => {
               </span>
               <span className="text-gray-400">·</span>
               <span className="text-gray-300">
-                {mySeller.businessType || 'Verified Seller'} · {mySeller.city}, {mySeller.country}
+                {mySeller.businessType || 'Seller'} · {mySeller.city}, {mySeller.country}
+              </span>
+              <span className="text-gray-400">·</span>
+              <span className="border border-white/25 px-2 py-0.5 text-[10px] text-emerald-300">
+                {resolveSellerVerificationLevel(mySeller)}
               </span>
             </div>
             <h1 className="font-display text-3xl font-extrabold uppercase tracking-tight">

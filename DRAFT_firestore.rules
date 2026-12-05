@@ -62,7 +62,8 @@ service cloud.firestore {
           'material', 'specifications', 'customizationOptions',
           'stock', 'sku', 'sellerId', 'sellerOwnerUid', 'sellerName', 'status', 'approvalStatus',
           'featured', 'isTrending', 'isNewArrival', 'isBestSeller', 'isGoldSeller',
-          'views', 'rating', 'ratingCount', 'seoTitle', 'seoDescription', 'tags',
+          'views', 'rating', 'ratingCount', 'seoTitle', 'seoDescription',
+          'seoKeywords', 'seoImageAlt', 'manufacturerBrand', 'tags',
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.id) &&
@@ -85,6 +86,8 @@ service cloud.firestore {
         isOptionalString(data, 'sellerName', 120) &&
         isOptionalString(data, 'seoTitle', 160) &&
         isOptionalString(data, 'seoDescription', 320) &&
+        isOptionalString(data, 'seoImageAlt', 240) &&
+        isOptionalString(data, 'manufacturerBrand', 120) &&
         isOptionalString(data, 'updatedAt', 64) &&
         isOptionalNumber(data, 'salePrice') &&
         isOptionalNumber(data, 'wholesalePrice') &&
@@ -100,6 +103,7 @@ service cloud.firestore {
         (!('images' in data) || isValidStringList(data.images, 40)) &&
         (!('sizes' in data) || isValidStringList(data.sizes, 20)) &&
         (!('colors' in data) || isValidStringList(data.colors, 20)) &&
+        (!('seoKeywords' in data) || isValidStringList(data.seoKeywords, 20)) &&
         (!('tags' in data) || isValidStringList(data.tags, 20));
     }
 
@@ -175,8 +179,10 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'orderNumber', 'customerName', 'customerEmail', 'items', 'total', 'orderStatus', 'paymentStatus', 'createdAt']) &&
         data.keys().hasOnly([
           'id', 'orderNumber', 'customerUid', 'customerName', 'customerEmail', 'customerPhone',
-          'country', 'city', 'address', 'postalCode', 'items', 'subtotal', 'discount', 'shippingCost',
-          'shippingExpense', 'refundAmount', 'total', 'currencyCode', 'orderStatus', 'paymentStatus',
+          'country', 'city', 'address', 'postalCode', 'items', 'subtotal', 'discount',
+          'couponCode', 'couponDiscount', 'pointsRedeemed', 'pointsDiscount', 'pointsEarned',
+          'pointsReversed', 'referralCodeUsed', 'firstOrderDiscountApplied', 'discountDetails',
+          'shippingCost', 'shippingExpense', 'refundAmount', 'total', 'currencyCode', 'orderStatus', 'paymentStatus',
           'paymentMethod', 'paymentInstructions', 'paymentLink', 'paymentReference', 'paymentProofUrl',
           'paymentProofNote', 'paymentSubmittedAt', 'paymentVerifiedAt', 'paymentVerifiedBy',
           'shippingCarrier', 'trackingNumber', 'trackingUrl', 'dispatchedAt', 'shippingNotes',
@@ -208,6 +214,9 @@ service cloud.firestore {
         isOptionalString(data, 'city', 80) &&
         isOptionalString(data, 'address', 300) &&
         isOptionalString(data, 'postalCode', 32) &&
+        isOptionalString(data, 'couponCode', 40) &&
+        isOptionalString(data, 'referralCodeUsed', 40) &&
+        isOptionalString(data, 'discountDetails', 300) &&
         isOptionalString(data, 'currencyCode', 10) &&
         (!('paymentMethod' in data) || data.paymentMethod in ['payoneer_link', 'bank_transfer', 'card_gateway', 'manual_other']) &&
         isOptionalString(data, 'paymentInstructions', 1000) &&
@@ -229,10 +238,16 @@ service cloud.firestore {
         isOptionalString(data, 'updatedAt', 64) &&
         isOptionalNumber(data, 'subtotal') &&
         isOptionalNumber(data, 'discount') &&
+        isOptionalNumber(data, 'couponDiscount') &&
+        isOptionalNumber(data, 'pointsRedeemed') &&
+        isOptionalNumber(data, 'pointsDiscount') &&
+        isOptionalNumber(data, 'pointsEarned') &&
         isOptionalNumber(data, 'shippingCost') &&
         isOptionalNumber(data, 'shippingExpense') &&
         isOptionalNumber(data, 'refundAmount') &&
         isOptionalNumber(data, 'fraudScore') &&
+        isOptionalBool(data, 'pointsReversed') &&
+        isOptionalBool(data, 'firstOrderDiscountApplied') &&
         isOptionalBool(data, 'flaggedForReview') &&
         (!('fraudFlags' in data) || isValidStringList(data.fraudFlags, 20)) &&
         (!('statusHistory' in data) || (data.statusHistory is list && data.statusHistory.size() <= 50));
@@ -450,7 +465,7 @@ service cloud.firestore {
         ]) &&
         isValidId(data.id) &&
         data.action is string && data.action.size() >= 2 && data.action.size() <= 120 &&
-        data.targetType in ['seller', 'product', 'payout', 'order', 'settings', 'manufacturing', 'quality_inspection', 'review', 'security', 'trust'] &&
+        data.targetType in ['seller', 'product', 'payout', 'order', 'settings', 'manufacturing', 'quality_inspection', 'review', 'security', 'trust', 'marketing', 'loyalty'] &&
         data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
         data.actorUid is string && data.actorUid == request.auth.uid &&
         data.actorEmail is string && data.actorEmail.size() <= 160 &&
@@ -678,6 +693,162 @@ service cloud.firestore {
         isOptionalNumber(data, 'value');
     }
 
+    function isValidCoupon(data, couponId) {
+      return data.keys().hasAll([
+          'id', 'code', 'discountType', 'discountValue', 'minOrderUsd',
+          'usageLimitTotal', 'usageLimitPerCustomer', 'usageCount', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'code', 'description', 'discountType', 'discountValue', 'minOrderUsd', 'maxDiscountUsd',
+          'applicableCategories', 'applicableProductIds', 'firstOrderOnly', 'returningCustomerOnly',
+          'wholesaleOnly', 'usageLimitTotal', 'usageLimitPerCustomer', 'usageCount',
+          'startsAt', 'expiresAt', 'active', 'stackableWithPoints', 'createdByEmail', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == couponId &&
+        data.code == couponId &&
+        data.discountType in ['percentage', 'fixed', 'free_shipping'] &&
+        data.discountValue is number && data.discountValue >= 0 && data.discountValue <= 100000 &&
+        data.minOrderUsd is number && data.minOrderUsd >= 0 &&
+        data.usageLimitTotal is number && data.usageLimitTotal >= 0 &&
+        data.usageLimitPerCustomer is number && data.usageLimitPerCustomer >= 0 &&
+        data.usageCount is number && data.usageCount >= 0 &&
+        data.active is bool &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        isOptionalString(data, 'description', 400) &&
+        isOptionalString(data, 'startsAt', 64) &&
+        isOptionalString(data, 'expiresAt', 64) &&
+        isOptionalString(data, 'createdByEmail', 160) &&
+        isOptionalNumber(data, 'maxDiscountUsd') &&
+        isOptionalBool(data, 'firstOrderOnly') &&
+        isOptionalBool(data, 'returningCustomerOnly') &&
+        isOptionalBool(data, 'wholesaleOnly') &&
+        isOptionalBool(data, 'stackableWithPoints') &&
+        (!('applicableCategories' in data) || isValidStringList(data.applicableCategories, 20)) &&
+        (!('applicableProductIds' in data) || isValidStringList(data.applicableProductIds, 50));
+    }
+
+    function isValidCouponRedemption(data) {
+      return data.keys().hasAll(['id', 'couponCode', 'customerUid', 'orderId', 'orderNumber', 'discountAppliedUsd', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'couponCode', 'customerUid', 'customerEmail', 'orderId', 'orderNumber', 'discountAppliedUsd', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.couponCode) &&
+        data.customerUid is string && data.customerUid.size() <= 128 &&
+        isValidId(data.orderId) &&
+        data.orderNumber is string && data.orderNumber.size() <= 40 &&
+        data.discountAppliedUsd is number && data.discountAppliedUsd >= 0 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        isOptionalString(data, 'customerEmail', 160);
+    }
+
+    function isValidLoyaltyAccount(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'customerEmail', 'tier', 'availablePoints', 'lifetimePointsEarned',
+          'lifetimePointsRedeemed', 'confirmedOrdersCount', 'totalQualifyingSpend', 'referralCode', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'customerEmail', 'customerName', 'tier', 'availablePoints', 'lifetimePointsEarned',
+          'lifetimePointsRedeemed', 'lifetimePointsExpired', 'confirmedOrdersCount', 'totalQualifyingSpend',
+          'referralCode', 'referredByCode', 'lastEarnedAt', 'updatedAt'
+        ]) &&
+        data.uid == uid &&
+        data.customerEmail is string && data.customerEmail.size() <= 160 &&
+        data.tier in ['New Customer', 'Regular Customer', 'Silver Customer', 'Gold Customer', 'VIP Customer'] &&
+        data.availablePoints is number && data.availablePoints >= 0 &&
+        data.lifetimePointsEarned is number && data.lifetimePointsEarned >= 0 &&
+        data.lifetimePointsRedeemed is number && data.lifetimePointsRedeemed >= 0 &&
+        data.confirmedOrdersCount is number && data.confirmedOrdersCount >= 0 &&
+        data.totalQualifyingSpend is number && data.totalQualifyingSpend >= 0 &&
+        data.referralCode is string && data.referralCode.size() >= 4 && data.referralCode.size() <= 40 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        isOptionalString(data, 'customerName', 120) &&
+        isOptionalString(data, 'referredByCode', 40) &&
+        isOptionalString(data, 'lastEarnedAt', 64) &&
+        isOptionalNumber(data, 'lifetimePointsExpired');
+    }
+
+    function isValidPointTransaction(data) {
+      return data.keys().hasAll(['id', 'customerUid', 'type', 'points', 'description', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'customerUid', 'type', 'points', 'orderId', 'orderNumber', 'referralId', 'description', 'expiresAt', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.customerUid is string && data.customerUid.size() <= 128 &&
+        data.type in ['earned', 'redeemed', 'reversed', 'expired', 'bonus_referral'] &&
+        data.points is number &&
+        data.description is string && data.description.size() <= 300 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        isOptionalString(data, 'orderId', 128) &&
+        isOptionalString(data, 'orderNumber', 40) &&
+        isOptionalString(data, 'referralId', 128) &&
+        isOptionalString(data, 'expiresAt', 64);
+    }
+
+    function isValidReferralRecord(data) {
+      return data.keys().hasAll(['id', 'referralCode', 'referrerUid', 'referredUid', 'rewardPointsAwarded', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'referralCode', 'referrerUid', 'referrerEmail', 'referredUid', 'referredEmail',
+          'orderId', 'orderNumber', 'qualifyingSpendUsd', 'rewardPointsAwarded', 'status',
+          'rejectionReason', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.referralCode is string && data.referralCode.size() <= 40 &&
+        data.referrerUid is string && data.referrerUid.size() <= 128 &&
+        data.referredUid is string && data.referredUid.size() <= 128 &&
+        data.rewardPointsAwarded is number && data.rewardPointsAwarded >= 0 &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        isOptionalString(data, 'referrerEmail', 160) &&
+        isOptionalString(data, 'referredEmail', 160) &&
+        isOptionalString(data, 'orderId', 128) &&
+        isOptionalString(data, 'orderNumber', 40) &&
+        isOptionalString(data, 'rejectionReason', 300) &&
+        isOptionalNumber(data, 'qualifyingSpendUsd');
+    }
+
+    function isValidPromotionCampaign(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'templateKey', 'targetSegment', 'headline', 'bannerText',
+          'placement', 'destinationPath', 'enabled', 'approvedByAdmin', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'templateKey', 'targetSegment', 'headline', 'bannerText',
+          'imageUrl', 'couponCode', 'discountBadge', 'placement', 'targetCategory',
+          'destinationPath', 'startsAt', 'endsAt', 'enabled', 'approvedByAdmin', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+        data.templateKey is string && data.templateKey.size() <= 40 &&
+        data.targetSegment is string && data.targetSegment.size() <= 40 &&
+        data.headline is string && data.headline.size() <= 200 &&
+        data.bannerText is string && data.bannerText.size() <= 400 &&
+        data.placement in ['homepage_hero', 'homepage_strip', 'category_banner'] &&
+        data.destinationPath is string && data.destinationPath.size() <= 200 &&
+        data.enabled is bool &&
+        data.approvedByAdmin is bool &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        isOptionalString(data, 'imageUrl', 1000) &&
+        isOptionalString(data, 'couponCode', 40) &&
+        isOptionalString(data, 'discountBadge', 60) &&
+        isOptionalString(data, 'targetCategory', 64) &&
+        isOptionalString(data, 'startsAt', 64) &&
+        isOptionalString(data, 'endsAt', 64);
+    }
+
+    function isValidAbandonedCart(data, uid) {
+      return data.keys().hasAll(['uid', 'customerEmail', 'items', 'subtotalUsd', 'recoveryStatus', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'customerEmail', 'customerName', 'items', 'subtotalUsd', 'consentMarketing', 'recoveryStatus', 'lastRecoveryNote', 'updatedAt']) &&
+        data.uid == uid &&
+        data.customerEmail is string && data.customerEmail.size() <= 160 &&
+        data.items is list && data.items.size() <= 50 &&
+        data.subtotalUsd is number && data.subtotalUsd >= 0 &&
+        data.recoveryStatus in ['active_draft', 'abandoned', 'draft_prepared', 'recovered'] &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        isOptionalString(data, 'customerName', 120) &&
+        isOptionalString(data, 'lastRecoveryNote', 400) &&
+        isOptionalBool(data, 'consentMarketing');
+    }
+
     function isApprovedSellerOwner(sellerId) {
       return isVerifiedUser() &&
         exists(/databases/$(database)/documents/sellers/$(sellerId)) &&
@@ -744,7 +915,7 @@ service cloud.firestore {
             'price', 'salePrice', 'wholesalePrice', 'minOrderQty', 'sizes', 'colors',
             'material', 'specifications', 'customizationOptions',
             'stock', 'sku', 'status', 'approvalStatus', 'seoTitle', 'seoDescription',
-            'tags', 'updatedAt'
+            'seoKeywords', 'seoImageAlt', 'tags', 'updatedAt'
           ])
         )
       );
@@ -823,6 +994,8 @@ service cloud.firestore {
           !('paymentVerifiedBy' in incoming()) &&
           !('shippingExpense' in incoming()) &&
           !('refundAmount' in incoming()) &&
+          !('pointsEarned' in incoming()) &&
+          !('pointsReversed' in incoming()) &&
           !('internalNotes' in incoming()) &&
           (!('customerUid' in incoming()) || incoming().customerUid == '' || (isVerifiedUser() && incoming().customerUid == request.auth.uid))
         )
@@ -1168,6 +1341,114 @@ service cloud.firestore {
         )
       );
       allow delete: if isValidId(inspectionId) && isAdmin();
+    }
+
+    // Promotional Coupons (Exact Code Get Lookup Public; Admin List & Write Only)
+    match /coupons/{couponId} {
+      allow get: if isValidId(couponId);
+      allow list: if isAdmin();
+      allow create, update: if isValidId(couponId) && isAdmin() && isValidCoupon(incoming(), couponId);
+      allow delete: if isValidId(couponId) && isAdmin();
+    }
+
+    // Order-Bound Coupon Redemptions
+    match /couponRedemptions/{redemptionId} {
+      allow get, list: if isAdmin() || (isVerifiedUser() && resource.data.customerUid == request.auth.uid);
+      allow create: if isValidId(redemptionId) && isValidCouponRedemption(incoming()) && (
+        isAdmin() || (
+          isVerifiedUser() &&
+          incoming().customerUid == request.auth.uid &&
+          existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId))
+        )
+      );
+      allow update, delete: if isValidId(redemptionId) && isAdmin();
+    }
+
+    // Customer Loyalty Accounts (Customers can initialize 0 pts or deduct/redeem; ONLY Admin can award/upgrade tiers)
+    match /loyaltyAccounts/{uid} {
+      allow get: if isValidId(uid) && (isAdmin() || isOwner(uid));
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isValidLoyaltyAccount(incoming(), uid) && (
+        isAdmin() || (
+          isOwner(uid) &&
+          incoming().availablePoints == 0 &&
+          incoming().lifetimePointsEarned == 0 &&
+          incoming().lifetimePointsRedeemed == 0 &&
+          incoming().confirmedOrdersCount == 0 &&
+          incoming().totalQualifyingSpend == 0 &&
+          incoming().tier == 'New Customer'
+        )
+      );
+      allow update: if isValidId(uid) && isValidLoyaltyAccount(incoming(), uid) && (
+        isAdmin() || (
+          isOwner(uid) &&
+          incoming().uid == existing().uid &&
+          incoming().tier == existing().tier &&
+          incoming().lifetimePointsEarned == existing().lifetimePointsEarned &&
+          incoming().confirmedOrdersCount == existing().confirmedOrdersCount &&
+          incoming().totalQualifyingSpend == existing().totalQualifyingSpend &&
+          incoming().availablePoints <= existing().availablePoints &&
+          incoming().availablePoints >= 0
+        )
+      );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // Non-PII Exact Referral Code Lookup (No list scraping, no email PII)
+    match /referralCodes/{code} {
+      allow get: if isValidId(code);
+      allow list: if false;
+      allow create: if isValidId(code) &&
+        incoming().keys().hasAll(['code', 'referrerUid', 'active', 'createdAt']) &&
+        incoming().keys().hasOnly(['code', 'referrerUid', 'active', 'createdAt']) &&
+        incoming().code == code && (
+          isAdmin() || (isVerifiedUser() && incoming().referrerUid == request.auth.uid && incoming().active == true)
+        );
+      allow update, delete: if isValidId(code) && isAdmin();
+    }
+
+    // Customer Reward Points Ledger
+    match /pointTransactions/{txId} {
+      allow get, list: if isAdmin() || (isVerifiedUser() && resource.data.customerUid == request.auth.uid);
+      allow create: if isValidId(txId) && isValidPointTransaction(incoming()) && (
+        isAdmin() || (
+          isVerifiedUser() &&
+          incoming().customerUid == request.auth.uid &&
+          incoming().type == 'redeemed' &&
+          incoming().points <= 0
+        )
+      );
+      allow update, delete: if isValidId(txId) && isAdmin();
+    }
+
+    // Customer Referrals (Anti-Self-Referral & Admin Approval Enforced)
+    match /referrals/{referralId} {
+      allow get, list: if isAdmin() || (isVerifiedUser() && (resource.data.referrerUid == request.auth.uid || resource.data.referredUid == request.auth.uid));
+      allow create: if isValidId(referralId) && isValidReferralRecord(incoming()) && (
+        isAdmin() || (
+          isVerifiedUser() &&
+          incoming().referredUid == request.auth.uid &&
+          incoming().referrerUid != request.auth.uid &&
+          incoming().status == 'pending' &&
+          incoming().rewardPointsAwarded == 0
+        )
+      );
+      allow update, delete: if isValidId(referralId) && isAdmin();
+    }
+
+    // Seasonal Promotions & Responsive Banners (Admin Managed, Public Read)
+    match /promotions/{promoId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(promoId) && isAdmin() && isValidPromotionCampaign(incoming());
+      allow delete: if isValidId(promoId) && isAdmin();
+    }
+
+    // Signed-in Customer Abandoned Carts (Strict Owner / Admin Isolation)
+    match /abandonedCarts/{uid} {
+      allow get: if isValidId(uid) && (isAdmin() || isOwner(uid));
+      allow list: if isAdmin();
+      allow create, update: if isValidId(uid) && isValidAbandonedCart(incoming(), uid) && (isAdmin() || isOwner(uid));
+      allow delete: if isValidId(uid) && (isAdmin() || isOwner(uid));
     }
   }
 }

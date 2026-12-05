@@ -7,6 +7,10 @@ import {
   getSellerTierLabel,
   isProductPubliclyVisible,
 } from '../services/commissionUtils';
+import {
+  isSellerVerifiedPublicly,
+  resolveSellerVerificationLevel,
+} from '../services/securityUtils';
 import SEO from '../components/SEO';
 
 export const SellerRanking: React.FC = () => {
@@ -89,15 +93,26 @@ export const SellerRanking: React.FC = () => {
                     <span className="font-mono-num text-xs font-bold text-gray-400">
                       RANK #{seller.rank || index + 1}
                     </span>
-                    {seller.isGoldSeller ? (
-                      <span className="inline-flex items-center gap-1 bg-[#0D0F12] text-[#FBBF24] px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest">
-                        <Award size={12} /> Gold Seller
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 bg-gray-100 text-gray-700 px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest">
-                        <ShieldCheck size={12} /> {getSellerTierLabel(seller.tier)}
-                      </span>
-                    )}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {isSellerVerifiedPublicly(seller) ? (
+                        <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-1 text-[10px] font-bold uppercase tracking-widest">
+                          <ShieldCheck size={12} /> Verified Seller
+                        </span>
+                      ) : (
+                        <span className="bg-amber-50 text-amber-800 border border-amber-200 px-2 py-1 text-[10px] font-bold uppercase tracking-widest">
+                          {resolveSellerVerificationLevel(seller)}
+                        </span>
+                      )}
+                      {seller.isGoldSeller ? (
+                        <span className="inline-flex items-center gap-1 bg-[#0D0F12] text-[#FBBF24] px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest">
+                          <Award size={12} /> Gold Seller
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 bg-gray-100 text-gray-700 px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest">
+                          {getSellerTierLabel(seller.tier)}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex items-start justify-between gap-4">

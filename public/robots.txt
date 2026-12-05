@@ -1,3 +1,9 @@
 User-agent: *
 Allow: /
+Disallow: /admin
+Disallow: /seller-panel
+Disallow: /account
+Disallow: /cart
+Disallow: /seller-login
+
 Sitemap: https://www.wlordmarket.com/sitemap.xml

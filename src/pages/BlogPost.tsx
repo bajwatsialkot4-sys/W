@@ -1,13 +1,16 @@
 import React from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ChevronLeft } from 'lucide-react';
-import { BLOG_POSTS } from '../data/catalog';
+import { BLOG_POSTS, BRAND_LOGO_URL } from '../data/catalog';
 import ProductImage from '../components/ProductImage';
 import SEO from '../components/SEO';
 
 export const BlogPost: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const post = BLOG_POSTS.find((p) => p.slug === slug) || BLOG_POSTS[0];
+  const fullImageUrl = post.image.startsWith('http')
+    ? post.image
+    : `https://www.wlordmarket.com${post.image.startsWith('/') ? post.image : `/${post.image}`}`;
 
   return (
     <div className="bg-white min-h-screen py-10 px-4">
@@ -17,14 +20,29 @@ export const BlogPost: React.FC = () => {
         ogType="article"
         canonicalPath={`/blog/${post.slug}`}
         image={post.image}
+        breadcrumbs={[
+          { name: 'Home', path: '/' },
+          { name: 'Journal', path: '/blog' },
+          { name: post.title, path: `/blog/${post.slug}` },
+        ]}
         schemaJson={{
           '@context': 'https://schema.org',
-          '@type': 'BlogPosting',
+          '@type': 'Article',
           headline: post.title,
           description: post.excerpt,
+          image: [fullImageUrl],
+          mainEntityOfPage: `https://www.wlordmarket.com/blog/${post.slug}`,
           author: {
             '@type': 'Organization',
             name: post.author,
+          },
+          publisher: {
+            '@type': 'Organization',
+            name: 'W LORD MARKET',
+            logo: {
+              '@type': 'ImageObject',
+              url: BRAND_LOGO_URL,
+            },
           },
           datePublished: post.date,
         }}

@@ -114,6 +114,9 @@ export interface Product {
   ratingCount?: number;
   seoTitle?: string;
   seoDescription?: string;
+  seoKeywords?: string[];
+  seoImageAlt?: string;
+  manufacturerBrand?: string;
   tags?: string[];
   createdAt: string;
   updatedAt?: string;
@@ -161,6 +164,15 @@ export interface Order {
   items: OrderItemPayload[];
   subtotal?: number;
   discount?: number;
+  couponCode?: string;
+  couponDiscount?: number;
+  pointsRedeemed?: number;
+  pointsDiscount?: number;
+  pointsEarned?: number;
+  pointsReversed?: boolean;
+  referralCodeUsed?: string;
+  firstOrderDiscountApplied?: boolean;
+  discountDetails?: string;
   shippingCost?: number;
   shippingExpense?: number;
   refundAmount?: number;
@@ -750,6 +762,9 @@ export interface MarketplaceSettings {
   aiSupport?: AiSupportConfig;
   messageTemplates?: MessageTemplatesConfig;
   trustPages?: TrustCenterPagesConfig;
+  loyaltyConfig?: LoyaltyProgramConfig;
+  referralConfig?: ReferralConfig;
+  firstOrderOffer?: FirstOrderOfferConfig;
   productApprovalPolicy?: 'admin_review' | 'auto_approve_active';
   payoneerWorkflowNote: string;
   updatedAt?: string;
@@ -797,7 +812,9 @@ export interface AdminAuditLog {
     | 'quality_inspection'
     | 'review'
     | 'security'
-    | 'trust';
+    | 'trust'
+    | 'marketing'
+    | 'loyalty';
   targetId: string;
   targetLabel?: string;
   details?: string;
@@ -869,3 +886,191 @@ export interface BlogPost {
   image: string;
   readTime: string;
 }
+
+export type LoyaltyTier =
+  | 'New Customer'
+  | 'Regular Customer'
+  | 'Silver Customer'
+  | 'Gold Customer'
+  | 'VIP Customer';
+
+export interface LoyaltyTierRule {
+  tier: LoyaltyTier;
+  minConfirmedOrders: number;
+  minConfirmedSpendUsd: number;
+  pointsMultiplier: number;
+  benefitSummary: string;
+}
+
+export interface LoyaltyProgramConfig {
+  enabled: boolean;
+  pointsPerUsd: number;
+  minOrderUsdToEarn: number;
+  pointsExpiryDays: number;
+  minPointsToRedeem: number;
+  usdValuePerPoint: number;
+  maxRedeemPercentOfSubtotal: number;
+  maxRedeemUsdPerOrder: number;
+  allowCouponAndPointsStacking: boolean;
+  tiers: LoyaltyTierRule[];
+}
+
+export interface LoyaltyAccount {
+  uid: string;
+  customerEmail: string;
+  customerName: string;
+  tier: LoyaltyTier;
+  availablePoints: number;
+  lifetimePointsEarned: number;
+  lifetimePointsRedeemed: number;
+  lifetimePointsExpired: number;
+  confirmedOrdersCount: number;
+  totalQualifyingSpend: number;
+  referralCode: string;
+  referredByCode?: string;
+  lastEarnedAt?: string;
+  updatedAt: string;
+}
+
+export type PointTransactionType = 'earned' | 'redeemed' | 'reversed' | 'expired' | 'bonus_referral';
+
+export interface PointTransaction {
+  id: string;
+  customerUid: string;
+  type: PointTransactionType;
+  points: number;
+  orderId?: string;
+  orderNumber?: string;
+  referralId?: string;
+  description: string;
+  expiresAt?: string;
+  createdAt: string;
+}
+
+export type CouponDiscountType = 'percentage' | 'fixed' | 'free_shipping';
+
+export interface Coupon {
+  id: string; // Uppercase coupon code
+  code: string;
+  description: string;
+  discountType: CouponDiscountType;
+  discountValue: number;
+  minOrderUsd: number;
+  maxDiscountUsd?: number;
+  applicableCategories?: string[];
+  applicableProductIds?: string[];
+  firstOrderOnly?: boolean;
+  returningCustomerOnly?: boolean;
+  wholesaleOnly?: boolean;
+  usageLimitTotal: number;
+  usageLimitPerCustomer: number;
+  usageCount: number;
+  startsAt?: string;
+  expiresAt?: string;
+  active: boolean;
+  stackableWithPoints?: boolean;
+  createdByEmail?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CouponRedemption {
+  id: string;
+  couponCode: string;
+  customerUid: string;
+  customerEmail: string;
+  orderId: string;
+  orderNumber: string;
+  discountAppliedUsd: number;
+  createdAt: string;
+}
+
+export interface ReferralConfig {
+  enabled: boolean;
+  referrerRewardPoints: number;
+  newCustomerDiscountPercent: number;
+  newCustomerMaxDiscountUsd: number;
+  minQualifyingOrderUsd: number;
+  expiryDays: number;
+}
+
+export interface ReferralRecord {
+  id: string;
+  referralCode: string;
+  referrerUid: string;
+  referrerEmail: string;
+  referredUid: string;
+  referredEmail: string;
+  orderId?: string;
+  orderNumber?: string;
+  qualifyingSpendUsd?: number;
+  rewardPointsAwarded: number;
+  status: 'pending' | 'approved' | 'rejected';
+  rejectionReason?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FirstOrderOfferConfig {
+  enabled: boolean;
+  headline: string;
+  couponCode: string;
+  discountPercent: number;
+  minOrderUsd: number;
+  maxDiscountUsd: number;
+  canStackWithOtherCoupons: boolean;
+}
+
+export type SeasonalTemplateKey =
+  | 'new_year'
+  | 'summer_collection'
+  | 'winter_collection'
+  | 'back_to_school'
+  | 'sports_season'
+  | 'football_events'
+  | 'black_friday'
+  | 'cyber_monday'
+  | 'christmas'
+  | 'custom';
+
+export type CustomerSegmentKey =
+  | 'all'
+  | 'first_time'
+  | 'repeat'
+  | 'high_value'
+  | 'inactive'
+  | 'wholesale';
+
+export interface PromotionCampaign {
+  id: string;
+  title: string;
+  templateKey: SeasonalTemplateKey;
+  targetSegment: CustomerSegmentKey;
+  headline: string;
+  bannerText: string;
+  imageUrl?: string;
+  couponCode?: string;
+  discountBadge?: string;
+  placement: 'homepage_hero' | 'homepage_strip' | 'category_banner';
+  targetCategory?: string;
+  destinationPath: string;
+  startsAt?: string;
+  endsAt?: string;
+  enabled: boolean;
+  approvedByAdmin: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AbandonedCart {
+  uid: string;
+  customerEmail: string;
+  customerName: string;
+  items: CartItem[];
+  subtotalUsd: number;
+  consentMarketing?: boolean;
+  recoveryStatus: 'active_draft' | 'abandoned' | 'draft_prepared' | 'recovered';
+  lastRecoveryNote?: string;
+  updatedAt: string;
+}
+
